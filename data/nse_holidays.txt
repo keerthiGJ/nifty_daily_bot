@@ -1,0 +1,6 @@
+# NSE equity/derivatives trading holidays (one YYYY-MM-DD per line).
+# Watchdog indha dates-la bot start pannaadhu.
+# 2026 official list (circular NSE/CMTR/71775): only Christmas is left.
+2026-12-25
+# 2027: NSE official holiday circular innum publish aagala (checked 2026-12-16).
+# Publish aana udane inga add pannunga.

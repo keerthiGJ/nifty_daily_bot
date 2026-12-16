@@ -1,0 +1,807 @@
+from __future__ import annotations
+
+import atexit
+import csv
+import logging
+import os
+import signal
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import psutil  # type: ignore[reportMissingModuleSource]
+
+from bot.broker_dhan import DhanClient, OptionContract, spread_ok
+from bot.config import BotConfig
+from bot.costs import net_trade_pnl
+from bot.events import event_for_date
+from bot.log_utils import file_lock, rotate_log
+from bot.notifier import send_alert
+from bot import paper_filters
+from bot.state_manager import OpenPosition, StateManager, daily_loss_breached
+from bot.strategies import BollingerBandsEngine, ORBEngine, RenkoEngine
+
+IST = ZoneInfo("Asia/Kolkata")
+STRATEGY_MODE = os.getenv("STRATEGY_MODE", "RENKO_BB").strip().upper()
+
+_cfg_log = BotConfig.from_env()
+rotate_log(_cfg_log.log_file, _cfg_log.log_max_bytes)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    handlers=[logging.FileHandler(_cfg_log.log_file, encoding="utf-8"), logging.StreamHandler()],
+)
+log = logging.getLogger("nifty_bot")
+
+STOP_REQUESTED = False
+
+
+def _on_signal(signum, _frame) -> None:
+    global STOP_REQUESTED
+    log.warning("Shutdown signal (%s) received. Will flatten if open and exit.", signum)
+    STOP_REQUESTED = True
+
+
+def _active_strategy_for_today(now_ist: datetime) -> tuple[str, bool]:
+    """Return (strategy_name, is_trading_day)."""
+    wd = now_ist.weekday()
+    if wd >= 5:
+        return "WEEKEND", False
+    if STRATEGY_MODE == "ORB_SCHED":
+        # Candidate ORB-SCHED runs on Mon/Tue/Thu/Fri; Wednesday is skipped.
+        if wd == 2:
+            return "NO_TRADE_DAY", False
+        return "ORB", True
+    if wd == 2:
+        return "BollingerBands", True
+    return "Renko", True
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+import re as _re
+
+_STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", Path(os.getenv("STATE_FILE", "bot_state.json")).stem or "bot_state")
+STOP_FLAG_FILE = BASE_DIR / f"stop_{_STATE_TAG}.flag"
+LOCK_FILE = BASE_DIR / f"bot_{_STATE_TAG}.lock"
+TRADE_JOURNAL_FILE = BASE_DIR / "trades_journal.csv"
+JOURNAL_FIELDS = [
+    "exit_time",
+    "session_date",
+    "strategy",
+    "direction",
+    "trading_symbol",
+    "quantity",
+    "entry_time",
+    "entry_option_price",
+    "exit_option_price",
+    "pnl",
+    "exit_reason",
+    "order_id",
+    "gross_pnl",
+    "charges",
+]
+STALE_DATA_MAX_AGE_SECONDS = 150.0
+
+
+def _append_trade_journal(row: dict) -> None:
+    """Append one closed trade to the CSV journal. Never raise into the bot loop."""
+    try:
+        with file_lock(TRADE_JOURNAL_FILE):
+            new_file = not TRADE_JOURNAL_FILE.is_file()
+            if not new_file:
+                # Migrate an older journal header so new columns line up.
+                try:
+                    with TRADE_JOURNAL_FILE.open("r", newline="", encoding="utf-8") as fh:
+                        reader = csv.DictReader(fh)
+                        old_fields = list(reader.fieldnames or [])
+                        old_rows = list(reader) if old_fields != JOURNAL_FIELDS else []
+                    if old_rows or old_fields != JOURNAL_FIELDS:
+                        with TRADE_JOURNAL_FILE.open("w", newline="", encoding="utf-8") as wfh:
+                            writer = csv.DictWriter(wfh, fieldnames=JOURNAL_FIELDS, extrasaction="ignore")
+                            writer.writeheader()
+                            for old_row in old_rows:
+                                writer.writerow({k: old_row.get(k, "") for k in JOURNAL_FIELDS})
+                except Exception as exc:
+                    log.warning("Journal header migrate failed: %s", exc)
+            with TRADE_JOURNAL_FILE.open("a", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=JOURNAL_FIELDS)
+                if new_file:
+                    writer.writeheader()
+                writer.writerow({k: row.get(k, "") for k in JOURNAL_FIELDS})
+    except Exception as exc:
+        log.warning("Trade journal write failed: %s", exc)
+
+
+def _journal_totals_for_date(date_str: str) -> dict:
+    """Sum gross_pnl/charges/pnl from today's journal rows. Never raises."""
+    totals = {"gross": 0.0, "charges": 0.0, "net": 0.0}
+    try:
+        if not TRADE_JOURNAL_FILE.is_file():
+            return totals
+        with file_lock(TRADE_JOURNAL_FILE):
+            if not TRADE_JOURNAL_FILE.is_file():
+                return totals
+            with TRADE_JOURNAL_FILE.open("r", newline="", encoding="utf-8") as fh:
+                for raw in csv.DictReader(fh):
+                    if str(raw.get("session_date", "")) != date_str:
+                        continue
+                    try:
+                        totals["gross"] += float(raw.get("gross_pnl") or raw.get("pnl") or 0)
+                        totals["charges"] += float(raw.get("charges") or 0)
+                        totals["net"] += float(raw.get("pnl") or 0)
+                    except (TypeError, ValueError):
+                        continue
+    except Exception as exc:
+        log.warning("Journal totals read failed: %s", exc)
+    return totals
+
+
+def _stop_requested() -> bool:
+    return STOP_REQUESTED or STOP_FLAG_FILE.exists()
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        return bool(psutil.pid_exists(pid) and psutil.Process(pid).is_running())
+    except Exception:
+        return False
+
+
+def _release_instance_lock() -> None:
+    try:
+        if LOCK_FILE.is_file() and LOCK_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            LOCK_FILE.unlink()
+    except Exception:
+        pass
+
+
+def _acquire_instance_lock() -> bool:
+    """Only one bot process may run per install. Atomic create, stale locks cleaned up."""
+    for _ in range(3):
+        try:
+            fd = os.open(str(LOCK_FILE), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, str(os.getpid()).encode("utf-8"))
+            finally:
+                os.close(fd)
+            atexit.register(_release_instance_lock)
+            return True
+        except FileExistsError:
+            try:
+                raw = LOCK_FILE.read_text(encoding="utf-8").strip()
+                pid = int(raw or "0")
+            except Exception:
+                pid = 0
+            if pid and _pid_alive(pid):
+                if pid == os.getpid():
+                    return True  # already held by this process
+                log.error("Another bot instance is already running (PID %d). Exiting.", pid)
+                return False
+            log.warning("Removing stale bot lock (PID %s no longer alive).", pid or "?")
+            try:
+                LOCK_FILE.unlink()
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                log.error("Could not remove stale lock: %s", exc)
+                return False
+        except Exception as exc:
+            log.error("Could not create bot lock: %s", exc)
+            return False
+    log.error("Could not acquire bot lock after retries.")
+    return False
+
+
+def _drop_forming_bar(ohlc_1m, now_ist: datetime):
+    """Keep only 1m bars that are fully closed (bar start <= current minute - 1 min)."""
+    if ohlc_1m is None or ohlc_1m.empty:
+        return ohlc_1m
+    cutoff = now_ist.replace(tzinfo=None, second=0, microsecond=0) - timedelta(minutes=1)
+    return ohlc_1m[ohlc_1m["timestamp"] <= cutoff].reset_index(drop=True)
+
+
+def _data_age_seconds(ohlc_1m, now_ist: datetime) -> float:
+    if ohlc_1m is None or ohlc_1m.empty:
+        return float("inf")
+    latest = ohlc_1m["timestamp"].max()
+    return (now_ist.replace(tzinfo=None) - latest).total_seconds()
+
+
+def _contract_from_pos(pos: OpenPosition) -> OptionContract:
+    return OptionContract(
+        security_id=pos.security_id,
+        trading_symbol=pos.trading_symbol,
+        strike=pos.strike,
+        option_type=pos.option_type,
+        expiry=datetime.strptime(pos.expiry, "%Y-%m-%d").date(),
+        lot_size=pos.lot_size,
+    )
+
+
+def main() -> None:
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _on_signal)
+    if STOP_FLAG_FILE.exists():
+        STOP_FLAG_FILE.unlink()
+
+    if not _acquire_instance_lock():
+        return
+
+    cfg = BotConfig.from_env()
+    now_ist = datetime.now(IST)
+    today_str = now_ist.strftime("%Y-%m-%d")
+
+    strat_name, is_weekday = _active_strategy_for_today(now_ist)
+    if not is_weekday:
+        log.info("Today (%s) is %s. Exiting.", today_str, strat_name)
+        return
+
+    client = DhanClient(
+        client_code=cfg.dhan_client_code,
+        access_token=cfg.dhan_access_token,
+        instrument_csv=cfg.instrument_master_csv,
+        live_trading=cfg.live_trading,
+    )
+    try:
+        client.validate_session()
+    except Exception as exc:
+        log.error("Dhan session validation failed: %s", exc)
+        send_alert("Bot startup failed", f"Dhan session validation failed: {exc}")
+        raise
+
+    state_mgr = StateManager(cfg.state_file, today_str)
+    renko_engine = RenkoEngine(
+        box_size=cfg.renko_box_size,
+        reversal_ratio=cfg.renko_reversal_ratio,
+        anchor=cfg.renko_anchor,
+    )
+    bb_engine = BollingerBandsEngine(
+        period=cfg.bb_period,
+        std_dev=cfg.bb_std,
+        stop_loss_pct=cfg.bb_stop_loss_pct,
+    )
+    orb_engine = ORBEngine(range_min=30, rr=3.0)
+
+    # Restore in-memory engine state saved before a restart (same session).
+    saved_engine_state = state_mgr.get_engine_state()
+    try:
+        bb_saved = saved_engine_state.get("bb") or {}
+        if bb_saved.get("entry_bar_ts"):
+            bb_engine._entry_bar_ts = datetime.strptime(bb_saved["entry_bar_ts"], "%Y-%m-%d %H:%M:%S")
+        if bb_saved.get("exit_bar_ts"):
+            bb_engine._exit_bar_ts = datetime.strptime(bb_saved["exit_bar_ts"], "%Y-%m-%d %H:%M:%S")
+    except Exception as exc:
+        log.warning("Could not restore BB engine state: %s", exc)
+    try:
+        rk_saved = saved_engine_state.get("renko") or {}
+        for attr in ("ce_pullback_ema9", "ce_pullback_ema21", "pe_pullback_ema9", "pe_pullback_ema21"):
+            if attr in rk_saved:
+                setattr(renko_engine._signal_state, attr, bool(rk_saved[attr]))
+        if rk_saved.get("previous_trade_direction") in ("LONG", "SHORT"):
+            renko_engine._signal_state.previous_trade_direction = rk_saved["previous_trade_direction"]
+    except Exception as exc:
+        log.warning("Could not restore Renko engine state: %s", exc)
+
+    def engine_snapshot() -> dict:
+        def fmt_ts(val) -> str:
+            try:
+                return val.strftime("%Y-%m-%d %H:%M:%S") if val is not None else ""
+            except Exception:
+                return ""
+
+        sig = renko_engine._signal_state
+        return {
+            "bb": {
+                "entry_bar_ts": fmt_ts(bb_engine._entry_bar_ts),
+                "exit_bar_ts": fmt_ts(bb_engine._exit_bar_ts),
+            },
+            "renko": {
+                "ce_pullback_ema9": bool(sig.ce_pullback_ema9),
+                "ce_pullback_ema21": bool(sig.ce_pullback_ema21),
+                "pe_pullback_ema9": bool(sig.pe_pullback_ema9),
+                "pe_pullback_ema21": bool(sig.pe_pullback_ema21),
+                "previous_trade_direction": sig.previous_trade_direction,
+            },
+        }
+
+    last_engine_snapshot = saved_engine_state
+
+    def persist_engine_state() -> None:
+        nonlocal last_engine_snapshot
+        snap = engine_snapshot()
+        if snap != last_engine_snapshot:
+            state_mgr.set_engine_state(snap)
+            last_engine_snapshot = snap
+
+    log.info(
+        "Bot started | Date=%s (%s) | Strategy=%s | Mode=%s | SquareOff=%s | PID=%d",
+        today_str,
+        now_ist.strftime("%A"),
+        strat_name,
+        "LIVE" if cfg.live_trading else "PAPER",
+        cfg.square_off_time.strftime("%H:%M"),
+        os.getpid(),
+    )
+    send_alert(
+        "Bot started",
+        f"{today_str} | {strat_name} | {'LIVE' if cfg.live_trading else 'PAPER'} | PID {os.getpid()}",
+    )
+
+    def finalize_exit(pos: OpenPosition, reason: str, exit_px: float, info: str, halt_day: bool) -> None:
+        gross_pnl, charges, pnl = net_trade_pnl(
+            pos.entry_option_price,
+            exit_px,
+            pos.quantity,
+            charges_enabled=cfg.charges_enabled,
+            brokerage_per_order=cfg.brokerage_per_order,
+        )
+        state_mgr.record_closed_trade(pnl, halt_reason=reason if halt_day else "")
+        _append_trade_journal(
+            {
+                "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                "session_date": state_mgr.session_date,
+                "strategy": pos.strategy,
+                "direction": pos.direction,
+                "trading_symbol": pos.trading_symbol,
+                "quantity": pos.quantity,
+                "entry_time": pos.entry_time,
+                "entry_option_price": pos.entry_option_price,
+                "exit_option_price": exit_px,
+                "pnl": pnl,
+                "exit_reason": reason,
+                "order_id": info,
+                "gross_pnl": gross_pnl,
+                "charges": charges,
+            }
+        )
+        if pos.strategy == "Renko":
+            renko_engine.update_previous_trade_direction(pos.direction)
+        persist_engine_state()
+        log.info(
+            "EXITED %s | reason=%s | entry=%.2f exit=%.2f qty=%d | gross=Rs.%.2f charges=Rs.%.2f net=Rs.%.2f | order=%s",
+            pos.trading_symbol,
+            reason,
+            pos.entry_option_price,
+            exit_px,
+            pos.quantity,
+            gross_pnl,
+            charges,
+            pnl,
+            info,
+        )
+        send_alert(
+            "Trade exited" + (" (HALT)" if halt_day else ""),
+            f"{pos.trading_symbol} | {reason} | entry={pos.entry_option_price:.2f} exit={exit_px:.2f} | gross=Rs.{gross_pnl:.2f} charges=Rs.{charges:.2f} net=Rs.{pnl:.2f}",
+        )
+
+    def close_open_position(
+        pos: OpenPosition, reason: str, halt_day: bool = False, ltp_hint: float = 0.0
+    ) -> tuple[str, str]:
+        """Send one exit order. Returns (status, order_id): ok / failed / unknown."""
+        contract = _contract_from_pos(pos)
+        # Cancel the broker-side protective SL first so it cannot sell after our exit.
+        if cfg.live_trading and pos.sl_order_id:
+            sl_state, sl_px, sl_detail = client.cancel_protective_sl(pos.sl_order_id)
+            if sl_state == "FILLED":
+                fill_px = sl_px if sl_px > 0 else (ltp_hint if ltp_hint > 0 else client.get_ltp("NSE_FNO", pos.security_id))
+                if fill_px <= 0:
+                    log.error("Protective SL %s filled but fill price unavailable.", pos.sl_order_id)
+                    return "failed", ""
+                finalize_exit(pos, "BROKER_SL", fill_px, pos.sl_order_id, halt_day)
+                return "ok", pos.sl_order_id
+            if sl_state == "PENDING":
+                log.error("Protective SL %s still pending (%s); not sending another SELL this round.", pos.sl_order_id, sl_detail)
+                return "failed", ""
+        ok, exit_px, info = client.execute_market_order(
+            contract, side="SELL", quantity=pos.quantity, tag=f"EXIT_{reason}", ltp_hint=ltp_hint,
+            slippage_points=cfg.paper_slippage_points,
+        )
+        if ok:
+            finalize_exit(pos, reason, exit_px, info, halt_day)
+            return "ok", info
+        if info.startswith("ORDER_UNKNOWN|"):
+            parts = info.split("|", 2)
+            order_id = parts[1] if len(parts) > 1 else ""
+            log.error("CRITICAL: Exit order state unknown for %s (%s): %s", pos.trading_symbol, reason, info)
+            return "unknown", order_id
+        log.error("CRITICAL: Failed to exit %s (%s): %s", pos.trading_symbol, reason, info)
+        return "failed", ""
+
+    def flatten(
+        pos: OpenPosition, reason: str, halt_day: bool = False, ltp_hint: float = 0.0, max_rounds: int = 3
+    ) -> bool:
+        """Close a position safely. Never blindly re-sends when an order state is unknown."""
+        contract = _contract_from_pos(pos)
+        for round_no in range(1, max_rounds + 1):
+            status, order_id = close_open_position(pos, reason, halt_day, ltp_hint=ltp_hint)
+            if status == "ok":
+                return True
+            if status == "failed":
+                if _stop_requested():
+                    return False
+                log.error("Exit attempt %d/%d failed; retrying in 5s.", round_no, max_rounds)
+                time.sleep(5)
+                continue
+            # Order state unknown: reconcile this exact order, do not place a new one yet.
+            log.critical("Exit order %s unconfirmed; reconciling with broker positions/order book.", order_id)
+            for attempt in range(1, 61):
+                time.sleep(5)
+                res, px, rinfo = client.resolve_order(
+                    contract, "SELL", pos.quantity, order_id, allow_cancel=(attempt >= 6)
+                )
+                if res == "FILLED":
+                    finalize_exit(pos, reason, px, order_id, halt_day)
+                    return True
+                if res == "FAILED":
+                    log.warning("Exit order %s confirmed not filled (%s); will retry exit.", order_id, rinfo)
+                    break
+                if attempt % 6 == 0:
+                    log.warning("Waiting on exit order %s confirmation: %s", order_id, rinfo)
+            else:
+                log.critical(
+                    "Exit order %s still unconfirmed after 5 min. Stopping bot. CHECK DHAN ORDERS/POSITIONS NOW.",
+                    order_id,
+                )
+                raise RuntimeError("Unconfirmed exit order; manual check required")
+        return False
+
+    def resolve_unknown_entry(contract: OptionContract, qty: int, order_id: str) -> tuple[bool, float]:
+        """Reconcile an entry order with unknown state. Never re-sends while pending."""
+        log.critical("Entry order %s unconfirmed; reconciling with broker.", order_id)
+        for attempt in range(1, 61):
+            time.sleep(5)
+            res, px, rinfo = client.resolve_order(
+                contract, "BUY", qty, order_id, allow_cancel=(attempt >= 6)
+            )
+            if res == "FILLED":
+                return True, px
+            if res == "FAILED":
+                log.error("Entry order %s confirmed not filled (%s).", order_id, rinfo)
+                return False, 0.0
+            if attempt % 6 == 0:
+                log.warning("Waiting on entry order %s confirmation: %s", order_id, rinfo)
+        log.critical(
+            "Entry order %s still unconfirmed after 5 min. Stopping bot. CHECK DHAN ORDERS/POSITIONS NOW.",
+            order_id,
+        )
+        raise RuntimeError("Unconfirmed entry order; manual check required")
+
+    event_today = ""
+    if cfg.skip_event_days and cfg.event_calendar_file is not None:
+        event_today = event_for_date(cfg.event_calendar_file, today_str)
+        if event_today:
+            log.warning("Event day (%s): fresh entries disabled today.", event_today)
+            send_alert("Event day skip", f"{today_str}: fresh entries disabled ({event_today}).")
+
+    entry_cutoff = paper_filters.effective_last_entry_time(cfg, STRATEGY_MODE)
+    paper_filter = paper_filters.prepare_paper_pf_filter(client, cfg, now_ist.date())
+    if paper_filter.active:
+        if paper_filter.allowed:
+            log.info(
+                "PAPER PF filter active | %s | fresh-entry cutoff=%s",
+                paper_filter.reason,
+                entry_cutoff.strftime("%H:%M"),
+            )
+        else:
+            log.warning("PAPER PF filter: fresh entries disabled today | %s", paper_filter.reason)
+            send_alert("PAPER PF filter skip", f"{today_str}: fresh entries disabled ({paper_filter.reason}).")
+
+    ohlc_1m = None
+    last_ohlc_fetch = 0.0
+    last_stale_log = 0.0
+    last_mtm_ok = time.monotonic()
+    mtm_skip_alerted = False
+    last_ltp_warn = 0.0
+    last_spread_skip_log = 0.0
+    last_spread_skip_alert = 0.0
+    oi_error = ""
+    oi_error_at = 0.0
+    oi_block_alerted = False
+
+    while not _stop_requested():
+        now_ist = datetime.now(IST)
+        cur_time = now_ist.time()
+        open_pos = state_mgr.get_open_position()
+
+        # 1. Hard Intraday Square-Off at 15:15 IST (guaranteed same-day exit)
+        if cur_time >= cfg.square_off_time:
+            if open_pos is not None:
+                flatten(open_pos, "EOD_SQUARE_OFF", halt_day=True)
+                remaining = state_mgr.get_open_position()
+                if remaining is not None:
+                    log.critical("EOD square-off did not complete! Position still open: %s", remaining.trading_symbol)
+            log.info("Reached square-off time (%s). Session complete.", cfg.square_off_time.strftime("%H:%M"))
+            break
+
+        # 2. Wait for market open
+        if cur_time < cfg.trading_start:
+            time.sleep(cfg.poll_seconds)
+            continue
+
+        # 3. Daily Max-Loss Kill-Switch on option MTM — runs even if OHLC API is down.
+        opt_ltp = 0.0
+        unrealized_pnl = 0.0
+        if open_pos is not None:
+            opt_ltp = client.get_ltp("NSE_FNO", open_pos.security_id)
+            if opt_ltp > 0:
+                last_mtm_ok = time.monotonic()
+                mtm_skip_alerted = False
+                unrealized_pnl = (opt_ltp - open_pos.entry_option_price) * open_pos.quantity
+                if open_pos.strategy == "BollingerBands":
+                    max_loss_cap = cfg.bollinger_max_loss
+                elif open_pos.strategy == "ORB":
+                    max_loss_cap = cfg.orb_max_loss
+                else:
+                    max_loss_cap = cfg.renko_max_loss
+                if unrealized_pnl <= -abs(max_loss_cap):
+                    log.warning("Max loss breached (MTM=Rs.%.2f <= -Rs.%.2f). Closing.", unrealized_pnl, max_loss_cap)
+                    flatten(open_pos, "DAILY_MAX_LOSS", halt_day=True, ltp_hint=opt_ltp)
+                    continue
+            else:
+                if time.monotonic() - last_ltp_warn > 30:
+                    log.warning("Option LTP unavailable for %s; MTM max-loss check skipped.", open_pos.trading_symbol)
+                    last_ltp_warn = time.monotonic()
+                if not mtm_skip_alerted and (time.monotonic() - last_mtm_ok) > 300:
+                    mtm_skip_alerted = True
+                    log.error("Option LTP unavailable for 5+ minutes; MTM max-loss check blind.")
+                    send_alert("LTP unavailable", f"MTM max-loss check skipped for 5+ minutes for {open_pos.trading_symbol}.")
+
+        # 3b. Account-level daily total loss circuit breaker (realized + unrealized).
+        if daily_loss_breached(state_mgr.state.realized_pnl, unrealized_pnl, cfg.daily_total_max_loss):
+            total_pnl = state_mgr.state.realized_pnl + unrealized_pnl
+            log.warning("Daily total loss limit breached (total=Rs.%.2f <= -Rs.%.2f).", total_pnl, cfg.daily_total_max_loss)
+            if open_pos is not None:
+                flatten(open_pos, "DAILY_TOTAL_MAX_LOSS", halt_day=True, ltp_hint=opt_ltp)
+            else:
+                state_mgr.set_halt("DAILY_TOTAL_MAX_LOSS")
+                send_alert("Daily total loss limit hit", f"Total PnL Rs.{total_pnl:.2f}. Trading halted for today.")
+            continue
+
+        # 4. If no position is open and we already finished 1 trade (or halted), idle until EOD
+        allowed, block_reason = state_mgr.can_open_new_trade()
+        if open_pos is None and not allowed:
+            time.sleep(max(5, cfg.poll_seconds))
+            continue
+
+        # 5. Fetch 1m OHLC at most once per ohlc_poll_seconds (reduces Dhan timeouts).
+        now_mono = time.monotonic()
+        if ohlc_1m is None or (now_mono - last_ohlc_fetch) >= cfg.ohlc_poll_seconds:
+            last_ohlc_fetch = now_mono
+            try:
+                raw = client.fetch_nifty_1m_ohlc(lookback_days=4)
+            except Exception as exc:
+                log.warning("Market data poll failed: %s", exc)
+                time.sleep(cfg.poll_seconds)
+                continue
+            ohlc_1m = _drop_forming_bar(raw, datetime.now(IST))
+            if ohlc_1m.empty:
+                log.warning("No complete 1m candles available yet.")
+                time.sleep(cfg.poll_seconds)
+                continue
+
+        # 6. Stale data guard (holiday / feed down): do not trade on old bars.
+        age = _data_age_seconds(ohlc_1m, datetime.now(IST))
+        if age > STALE_DATA_MAX_AGE_SECONDS:
+            if now_mono - last_stale_log > 30:
+                log.warning(
+                    "Market data stale: latest complete bar is %.0fs old. Skipping strategy evaluation.", age
+                )
+                last_stale_log = now_mono
+            time.sleep(cfg.poll_seconds)
+            continue
+
+        # 7. Evaluate active strategy (Renko on Mon/Tue/Thu/Fri, BollingerBands on Wed)
+        active_strat = open_pos.strategy if open_pos is not None else strat_name
+        if active_strat == "BollingerBands":
+            decision = bb_engine.evaluate(
+                ohlc_1m,
+                is_open=(open_pos is not None),
+                direction=open_pos.direction if open_pos else "",
+                stop_underlying=open_pos.stop_underlying if open_pos else 0.0,
+                target_underlying=open_pos.target_underlying if open_pos else 0.0,
+            )
+        elif active_strat == "ORB":
+            decision = orb_engine.evaluate(
+                ohlc_1m,
+                is_open=(open_pos is not None),
+                direction=open_pos.direction if open_pos else "",
+                entry_underlying=open_pos.entry_underlying if open_pos else 0.0,
+                stop_underlying=open_pos.stop_underlying if open_pos else 0.0,
+                target_underlying=open_pos.target_underlying if open_pos else 0.0,
+            )
+        else:
+            decision = renko_engine.evaluate(
+                ohlc_1m,
+                is_open=(open_pos is not None),
+                direction=open_pos.direction if open_pos else "",
+                entry_underlying=open_pos.entry_underlying if open_pos else 0.0,
+                stop_underlying=open_pos.stop_underlying if open_pos else 0.0,
+                rr_armed=open_pos.rr_armed if open_pos else False,
+            )
+
+        persist_engine_state()
+
+        # 8. Process EXIT or update RR state
+        if open_pos is not None:
+            if decision.action == "EXIT":
+                flatten(open_pos, decision.exit_reason or "SIGNAL_EXIT", halt_day=False)
+            elif decision.rr_armed != open_pos.rr_armed:
+                open_pos.rr_armed = decision.rr_armed
+                state_mgr.set_open_position(open_pos)
+            time.sleep(cfg.poll_seconds)
+            continue
+
+        # 9. Fresh-entry filters: event day, PAPER PF filter, midday chop window, late-entry cutoff
+        if event_today:
+            time.sleep(cfg.poll_seconds)
+            continue
+        if paper_filter.active and not paper_filter.allowed:
+            time.sleep(cfg.poll_seconds)
+            continue
+        if cfg.no_trade_start <= cur_time < cfg.no_trade_end:
+            time.sleep(cfg.poll_seconds)
+            continue
+        if cur_time >= entry_cutoff:
+            time.sleep(cfg.poll_seconds)
+            continue
+
+        # 10. Process fresh ENTER_LONG / ENTER_SHORT
+        if decision.action in ("ENTER_LONG", "ENTER_SHORT"):
+            direction = "LONG" if decision.action == "ENTER_LONG" else "SHORT"
+            if paper_filters.is_oi_filter_active(cfg):
+                now_oi = time.monotonic()
+                metrics = None
+                if not (oi_error and (now_oi - oi_error_at) < 60):
+                    try:
+                        metrics = paper_filters.compute_option_chain_metrics(client.fetch_nifty_option_chain())
+                        oi_error = ""
+                    except Exception as exc:
+                        oi_error = str(exc)
+                        oi_error_at = now_oi
+                oi_state = paper_filters.evaluate_paper_oi_filter(cfg, direction, metrics, error=oi_error)
+                if not oi_state.allowed:
+                    log.warning("PAPER OI filter blocked %s | %s", direction, oi_state.reason)
+                    if not oi_block_alerted:
+                        oi_block_alerted = True
+                        send_alert("PAPER OI filter skip", f"{today_str}: {direction} entry blocked ({oi_state.reason}).")
+                    time.sleep(cfg.poll_seconds)
+                    continue
+                log.info("PAPER OI filter allowed %s | %s", direction, oi_state.reason)
+            try:
+                spot = client.get_ltp(cfg.nifty_exchange_segment, cfg.nifty_security_id)
+                if spot <= 0:
+                    spot = decision.entry_underlying
+                contract = client.resolve_atm_contract(spot, direction, strike_step=cfg.strike_step)
+            except Exception as exc:
+                log.error("Contract resolution failed: %s", exc)
+                time.sleep(cfg.poll_seconds)
+                continue
+            # Bid-ask spread guard: skip illiquid / wide-spread contracts.
+            if cfg.max_bid_ask_spread > 0:
+                bid_px, ask_px = client.get_bid_ask("NSE_FNO", contract.security_id)
+                if not spread_ok(bid_px, ask_px, cfg.max_bid_ask_spread):
+                    now_spread = time.monotonic()
+                    if now_spread - last_spread_skip_log > 60:
+                        log.warning(
+                            "Entry skipped: %s bid=%.2f ask=%.2f spread=%.2f > max %.2f",
+                            contract.trading_symbol, bid_px, ask_px, ask_px - bid_px, cfg.max_bid_ask_spread,
+                        )
+                        last_spread_skip_log = now_spread
+                    if now_spread - last_spread_skip_alert > 300:
+                        last_spread_skip_alert = now_spread
+                        send_alert(
+                            "Entry skipped",
+                            f"{contract.trading_symbol} bid-ask spread Rs.{ask_px - bid_px:.2f} > limit Rs.{cfg.max_bid_ask_spread:.2f}.",
+                        )
+                    time.sleep(cfg.poll_seconds)
+                    continue
+            if strat_name == "BollingerBands":
+                lots = cfg.bollinger_lots
+            elif strat_name == "ORB":
+                lots = cfg.orb_lots
+            else:
+                lots = cfg.renko_lots
+            qty = lots * contract.lot_size
+
+            ok, fill_px, order_id = client.execute_market_order(
+                contract, side="BUY", quantity=qty, tag=f"ENT_{strat_name[:6]}",
+                slippage_points=cfg.paper_slippage_points,
+            )
+            if not ok and order_id.startswith("ORDER_UNKNOWN|"):
+                oid = order_id.split("|", 2)[1] if order_id.count("|") >= 2 else ""
+                ok, fill_px = resolve_unknown_entry(contract, qty, oid)
+                order_id = oid
+            if ok:
+                sl_order_id = ""
+                if cfg.live_trading and cfg.broker_sl_enabled and fill_px > 0 and qty > 0:
+                    if strat_name == "BollingerBands":
+                        max_loss_cap = cfg.bollinger_max_loss
+                    elif strat_name == "ORB":
+                        max_loss_cap = cfg.orb_max_loss
+                    else:
+                        max_loss_cap = cfg.renko_max_loss
+                    sl_trigger = round(fill_px - max_loss_cap / qty, 2)
+                    if sl_trigger > 0:
+                        sl_ok, sl_order_id = client.place_protective_sl(contract, qty, sl_trigger, tag="SL_ENTRY")
+                        if sl_ok:
+                            log.info("Protective SL placed | order=%s trigger=%.2f", sl_order_id, sl_trigger)
+                        else:
+                            sl_order_id = ""
+                            log.error("Protective SL order failed; continuing without broker SL.")
+                            send_alert("Protective SL failed", f"{contract.trading_symbol} broker SL not placed (trigger {sl_trigger:.2f}).")
+                new_pos = OpenPosition(
+                    strategy=strat_name,
+                    direction=direction,
+                    option_type=contract.option_type,
+                    trading_symbol=contract.trading_symbol,
+                    security_id=contract.security_id,
+                    strike=contract.strike,
+                    expiry=contract.expiry.strftime("%Y-%m-%d"),
+                    lots=lots,
+                    lot_size=contract.lot_size,
+                    quantity=qty,
+                    entry_option_price=fill_px,
+                    entry_underlying=decision.entry_underlying,
+                    stop_underlying=decision.stop_underlying,
+                    target_underlying=decision.target_underlying,
+                    entry_time=now_ist.strftime("%H:%M:%S"),
+                    order_id=order_id,
+                    sl_order_id=sl_order_id,
+                )
+                state_mgr.set_open_position(new_pos)
+                log.info(
+                    "ENTERED %s | %s %s | fill=%.2f qty=%d | spot=%.2f stop=%.2f target=%.2f | order=%s",
+                    strat_name,
+                    direction,
+                    contract.trading_symbol,
+                    fill_px,
+                    qty,
+                    decision.entry_underlying,
+                    decision.stop_underlying,
+                    decision.target_underlying,
+                    order_id,
+                )
+                send_alert(
+                    "Trade entered",
+                    f"{strat_name} {direction} {contract.trading_symbol} | fill={fill_px:.2f} qty={qty} | stop={decision.stop_underlying:.2f} target={decision.target_underlying:.2f}",
+                )
+            else:
+                log.error("Entry order failed: %s", order_id)
+                send_alert("Entry failed", f"{strat_name} {direction}: {order_id}")
+
+        time.sleep(cfg.poll_seconds)
+
+    # Final safety flatten on Ctrl+C / SIGTERM / UI stop
+    rem_pos = state_mgr.get_open_position()
+    if rem_pos is not None:
+        flatten(rem_pos, "PROCESS_SHUTDOWN", halt_day=True)
+    if STOP_FLAG_FILE.exists():
+        STOP_FLAG_FILE.unlink()
+
+    # EOD daily summary on Telegram
+    try:
+        totals = _journal_totals_for_date(today_str)
+        summary = (
+            f"{today_str} | {'LIVE' if cfg.live_trading else 'PAPER'} | {strat_name} | "
+            f"trades={state_mgr.state.trades_completed} | gross=Rs.{totals['gross']:.2f} | "
+            f"charges=Rs.{totals['charges']:.2f} | net=Rs.{state_mgr.state.realized_pnl:.2f} | "
+            f"halted={state_mgr.state.halted_reason or 'none'}"
+        )
+        log.info("EOD summary | %s", summary)
+        send_alert("EOD summary", summary)
+    except Exception as exc:
+        log.warning("EOD summary failed: %s", exc)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        log.exception("Bot stopped with fatal error: %s", exc)
+        send_alert("Bot stopped with error", str(exc))
+        raise

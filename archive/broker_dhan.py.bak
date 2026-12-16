@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+from dhanhq import DhanContext, dhanhq
+
+IST = ZoneInfo("Asia/Kolkata")
+log = logging.getLogger("nifty_bot.dhan")
+
+
+@dataclass(frozen=True)
+class OptionContract:
+    security_id: int
+    trading_symbol: str
+    strike: float
+    option_type: str        # "CE" or "PE"
+    expiry: date
+    lot_size: int
+
+
+class DhanClient:
+    def __init__(self, client_code: str, access_token: str, instrument_csv: Path, live_trading: bool) -> None:
+        self.live_trading = live_trading
+        self.instrument_csv = instrument_csv
+        self._ctx = DhanContext(client_code, access_token)
+        self.dhan = dhanhq(self._ctx)
+        try:
+            http = self._ctx.get_dhan_http()
+            if http is not None:
+                http.timeout = 8.0
+        except Exception:
+            pass
+        self._options_df: pd.DataFrame | None = None
+        self._cache_day: date | None = None
+
+    @staticmethod
+    def _pick_col(df: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:
+        lower_map = {str(c).strip().lower(): c for c in df.columns}
+        for name in candidates:
+            if name.lower() in lower_map:
+                return lower_map[name.lower()]
+        return None
+
+    def validate_session(self) -> None:
+        resp = self.dhan.get_fund_limits()
+        if not isinstance(resp, dict) or str(resp.get("status", "")).lower() != "success":
+            raise RuntimeError(f"DhanHQ token/session validation failed: {resp}")
+        log.info("DhanHQ session validated successfully (LIVE_TRADING=%s).", self.live_trading)
+
+    def fetch_nifty_1m_ohlc(self, lookback_days: int = 4) -> pd.DataFrame:
+        today = datetime.now(IST).date()
+        from_date = (today - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+        to_date = today.strftime("%Y-%m-%d")
+        resp = self.dhan.intraday_minute_data(
+            security_id="13",
+            exchange_segment="IDX_I",
+            instrument_type="INDEX",
+            from_date=from_date,
+            to_date=to_date,
+            interval=1,
+        )
+        if not isinstance(resp, dict) or str(resp.get("status", "")).lower() != "success":
+            raise RuntimeError(f"Failed to fetch NIFTY 1m OHLC: {resp}")
+        data = resp.get("data") or {}
+        df = pd.DataFrame(data)
+        if df.empty:
+            raise RuntimeError("Empty NIFTY 1m OHLC returned by DhanHQ.")
+
+        ts_col = next((c for c in ("timestamp", "start_time", "datetime", "time") if c in df.columns), None)
+        if ts_col is None:
+            raise RuntimeError(f"Missing timestamp column in Dhan response: {list(df.columns)}")
+
+        ts_num = pd.to_numeric(df[ts_col], errors="coerce")
+        if ts_num.notna().sum() >= len(df) // 2:
+            unit = "ms" if ts_num.dropna().iloc[0] > 1e11 else "s"
+            ts = pd.to_datetime(ts_num, unit=unit, utc=True)
+        else:
+            ts = pd.to_datetime(df[ts_col], utc=True)
+
+        out = pd.DataFrame(
+            {
+                "timestamp": ts.dt.tz_convert("Asia/Kolkata").dt.tz_localize(None),
+                "open": pd.to_numeric(df["open"], errors="coerce"),
+                "high": pd.to_numeric(df["high"], errors="coerce"),
+                "low": pd.to_numeric(df["low"], errors="coerce"),
+                "close": pd.to_numeric(df["close"], errors="coerce"),
+            }
+        ).dropna()
+        return out.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
+
+    def get_ltp(self, segment: str, security_id: int) -> float:
+        resp = self.dhan.ticker_data({segment: [int(security_id)]})
+        if not isinstance(resp, dict) or str(resp.get("status", "")).lower() != "success":
+            return 0.0
+        payload = resp.get("data") or {}
+        if isinstance(payload.get("data"), dict):
+            payload = payload["data"]
+        sec_entry = (payload.get(segment) or {}).get(str(int(security_id))) or {}
+        for k in ("last_price", "ltp", "LTP", "close"):
+            val = sec_entry.get(k)
+            if val is not None and float(val) > 0:
+                return float(val)
+        return 0.0
+
+    def _load_nifty_options(self) -> pd.DataFrame:
+        today = datetime.now(IST).date()
+        if self._options_df is not None and self._cache_day == today:
+            return self._options_df
+        if not self.instrument_csv.is_file():
+            raise FileNotFoundError(
+                f"Instrument master CSV not found at {self.instrument_csv}. "
+                "Download from https://images.dhan.co/api-data/api-scrip-master.csv"
+            )
+        raw = pd.read_csv(self.instrument_csv, dtype=str, low_memory=False)
+        exch_c = self._pick_col(raw, ("SEM_EXM_EXCH_ID", "EXCH_ID"))
+        seg_c = self._pick_col(raw, ("SEM_SEGMENT", "SEGMENT"))
+        inst_c = self._pick_col(raw, ("SEM_INSTRUMENT_NAME", "INSTRUMENT"))
+        sym_c = self._pick_col(raw, ("SEM_TRADING_SYMBOL", "SYMBOL_NAME", "SEM_CUSTOM_SYMBOL"))
+        sec_c = self._pick_col(raw, ("SEM_SMST_SECURITY_ID", "SECURITY_ID"))
+        strike_c = self._pick_col(raw, ("SEM_STRIKE_PRICE", "STRIKE_PRICE"))
+        opt_c = self._pick_col(raw, ("SEM_OPTION_TYPE", "OPTION_TYPE"))
+        exp_c = self._pick_col(raw, ("SEM_EXPIRY_DATE", "SM_EXPIRY_DATE"))
+        lot_c = self._pick_col(raw, ("SEM_LOT_UNITS", "LOT_SIZE"))
+
+        required = [exch_c, seg_c, inst_c, sym_c, sec_c, strike_c, opt_c, exp_c]
+        if any(col is None for col in required):
+            raise RuntimeError(f"Missing required columns in {self.instrument_csv}: {list(raw.columns)}")
+
+        work = pd.DataFrame(
+            {
+                "exchange": raw[exch_c].fillna("").str.upper().str.strip(),
+                "segment": raw[seg_c].fillna("").str.upper().str.strip(),
+                "instrument": raw[inst_c].fillna("").str.upper().str.strip(),
+                "trading_symbol": raw[sym_c].fillna("").str.strip(),
+                "security_id": pd.to_numeric(raw[sec_c], errors="coerce"),
+                "strike": pd.to_numeric(raw[strike_c], errors="coerce"),
+                "option_type": raw[opt_c].fillna("").str.upper().str.strip(),
+                "expiry": pd.to_datetime(raw[exp_c], errors="coerce").dt.date,
+                "lot_size": pd.to_numeric(raw[lot_c], errors="coerce").fillna(65) if lot_c else 65,
+            }
+        )
+        mask = (
+            work["exchange"].isin({"NSE", "NSE_FNO"})
+            & work["segment"].isin({"D", "FNO", "NSE_FNO"})
+            & (work["instrument"] == "OPTIDX")
+            & work["trading_symbol"].str.upper().str.startswith("NIFTY-")
+            & work["option_type"].isin(["CE", "PE"])
+            & work["security_id"].notna()
+            & work["strike"].notna()
+            & (work["expiry"] >= today)
+        )
+        opts = work.loc[mask].copy()
+        opts["security_id"] = opts["security_id"].astype(int)
+        opts["lot_size"] = opts["lot_size"].astype(int)
+        if opts.empty:
+            raise RuntimeError("No active NIFTY option contracts found in instrument CSV.")
+        self._options_df = opts.sort_values(["expiry", "strike", "option_type"]).reset_index(drop=True)
+        self._cache_day = today
+        return self._options_df
+
+    def resolve_atm_contract(self, spot: float, direction: str, strike_step: int = 50) -> OptionContract:
+        """Select ATM CE (LONG) or PE (SHORT) using next-next weekly expiry (matching reference ATM family)."""
+        opts = self._load_nifty_options()
+        expiries = sorted(opts["expiry"].unique().tolist())
+        if not expiries:
+            raise RuntimeError("No upcoming NIFTY option expiries available.")
+        target_expiry = expiries[1] if len(expiries) >= 2 else expiries[0]
+        opt_type = "CE" if direction == "LONG" else "PE"
+        atm_strike = round(spot / strike_step) * strike_step
+
+        sub = opts[(opts["expiry"] == target_expiry) & (opts["option_type"] == opt_type)].copy()
+        if sub.empty:
+            raise RuntimeError(f"No {opt_type} contracts found for expiry {target_expiry}")
+        sub["dist"] = (sub["strike"] - atm_strike).abs()
+        best = sub.sort_values(["dist", "strike"]).iloc[0]
+        return OptionContract(
+            security_id=int(best["security_id"]),
+            trading_symbol=str(best["trading_symbol"]),
+            strike=float(best["strike"]),
+            option_type=opt_type,
+            expiry=target_expiry,
+            lot_size=int(best["lot_size"]),
+        )
+
+    def execute_market_order(self, contract: OptionContract, side: str, quantity: int, tag: str) -> tuple[bool, float, str]:
+        """Place an INTRADAY market order (or simulate in PAPER mode) and confirm fill price."""
+        ltp = self.get_ltp("NSE_FNO", contract.security_id)
+        if not self.live_trading:
+            if ltp <= 0:
+                return False, 0.0, "Paper fill skipped: option LTP unavailable"
+            return True, ltp, f"PAPER-{int(time.time())}"
+
+        tx_type = self.dhan.BUY if side.upper() == "BUY" else self.dhan.SELL
+        resp = self.dhan.place_order(
+            security_id=str(contract.security_id),
+            exchange_segment=self.dhan.NSE_FNO,
+            transaction_type=tx_type,
+            quantity=int(quantity),
+            order_type=self.dhan.MARKET,
+            product_type=self.dhan.INTRA,
+            price=0,
+            tag=tag[:25],
+        )
+        if not isinstance(resp, dict) or str(resp.get("status", "")).lower() != "success":
+            return False, 0.0, f"Order rejected: {resp}"
+
+        data = resp.get("data") or {}
+        order_id = str(data.get("orderId") or data.get("order_id") or "")
+        if not order_id:
+            return False, 0.0, f"Missing orderId in response: {resp}"
+
+        for _ in range(12):
+            time.sleep(0.5)
+            st = self.dhan.get_order_by_id(order_id)
+            if isinstance(st, dict) and str(st.get("status", "")).lower() == "success":
+                odata = st.get("data")
+                if isinstance(odata, list) and odata:
+                    odata = odata[0]
+                if isinstance(odata, dict):
+                    ostatus = str(odata.get("orderStatus") or odata.get("order_status") or "").upper()
+                    avg_px = float(odata.get("tradedPrice") or odata.get("averageTradedPrice") or 0.0)
+                    if ostatus == "TRADED" and avg_px > 0:
+                        return True, avg_px, order_id
+                    if ostatus in {"REJECTED", "CANCELLED", "EXPIRED"}:
+                        return False, 0.0, f"Order {order_id} ended with {ostatus}: {odata}"
+        return False, 0.0, f"Order {order_id} fill confirmation timed out — check Dhan order book!"

@@ -1,0 +1,10 @@
+.env
+*.log
+bot_state*.json
+trades_journal.csv*
+stop_*.flag
+bot_*.lock
+__pycache__/
+.venv/
+results/
+*.pyc
