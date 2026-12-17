@@ -84,6 +84,8 @@ IST = ZoneInfo("Asia/Kolkata")
 HOST = "127.0.0.1"
 PORT = int(os.getenv("UI_PORT", "8000"))
 DASHBOARD_TOKEN = (os.getenv("DASHBOARD_TOKEN") or "").strip()
+# Optional previous token kept valid during rotation.
+DASHBOARD_TOKEN_PREVIOUS = (os.getenv("DASHBOARD_TOKEN_PREVIOUS") or "").strip()
 
 _lock = threading.Lock()
 _control_lock = threading.Lock()
@@ -951,7 +953,12 @@ class Handler(BaseHTTPRequestHandler):
     def _auth_ok(self) -> bool:
         if not DASHBOARD_TOKEN:
             return True
-        return hmac.compare_digest(self._request_token(), DASHBOARD_TOKEN)
+        supplied = self._request_token()
+        if hmac.compare_digest(supplied, DASHBOARD_TOKEN):
+            return True
+        if DASHBOARD_TOKEN_PREVIOUS and hmac.compare_digest(supplied, DASHBOARD_TOKEN_PREVIOUS):
+            return True
+        return False
 
     def do_POST(self) -> None:
         from urllib.parse import parse_qs, urlparse
@@ -962,10 +969,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth_ok():
             self._send(401, b"Unauthorized: bad or missing dashboard token", "text/plain")
             return
+        if not self._origin_allowed():
+            self._send(403, b"Forbidden: bad origin", "text/plain")
+            return
         if parsed.path in ("/api/start", "/api/stop"):
-            if not self._origin_allowed():
-                self._send(403, b"Forbidden: bad origin", "text/plain")
-                return
             try:
                 if parsed.path == "/api/start":
                     ok, message = _start_bot(mode)

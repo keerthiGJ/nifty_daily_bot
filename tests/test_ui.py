@@ -522,5 +522,65 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("not running", json.loads(body)["message"])
 
 
+class DashboardSecurityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+
+    def request(self, path, method="GET", headers=None):
+        req = Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers or {})
+        try:
+            with urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read()
+        except HTTPError as err:
+            return err.code, err.read()
+
+    def test_missing_token_rejected_when_configured(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
+            code, body = self.request("/api/start?mode=paper", method="POST")
+        self.assertEqual(code, 401)
+
+    def test_invalid_token_rejected(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
+            code, body = self.request("/api/start?mode=paper", method="POST",
+                                      headers={"X-Dashboard-Token": "wrong"})
+        self.assertEqual(code, 401)
+
+    def test_valid_token_accepted(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"), \
+             mock.patch.object(ui, "_start_bot", return_value=(True, "ok")):
+            code, body = self.request("/api/start?mode=paper", method="POST",
+                                      headers={"X-Dashboard-Token": "secret123"})
+        self.assertEqual(code, 200)
+
+    def test_previous_token_accepted_for_rotation(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "newtoken"), \
+             mock.patch.object(ui, "DASHBOARD_TOKEN_PREVIOUS", "oldtoken"), \
+             mock.patch.object(ui, "_start_bot", return_value=(True, "ok")):
+            code, body = self.request("/api/start?mode=paper", method="POST",
+                                      headers={"X-Dashboard-Token": "oldtoken"})
+        self.assertEqual(code, 200)
+
+    def test_bad_origin_rejected(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", ""):
+            code, body = self.request("/api/start?mode=paper", method="POST",
+                                      headers={"Origin": "http://evil.example.com"})
+        self.assertEqual(code, 403)
+
+    def test_get_cannot_start(self):
+        code, body = self.request("/api/start?mode=paper", method="GET")
+        # GET on start endpoint is not a defined GET route -> 404/405-ish; ensure not 200
+        self.assertNotEqual(code, 200)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
