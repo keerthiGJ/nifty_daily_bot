@@ -36,6 +36,25 @@ _STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", STATE_PATH.stem or "bot_state")
 LOCK_PATH = BASE_DIR / f"bot_{_STATE_TAG}.lock"
 STOP_FLAG = BASE_DIR / f"stop_{_STATE_TAG}.flag"
 JOURNAL_PATH = BASE_DIR / "trades_journal.csv"
+
+
+def _state_paths() -> list[Path]:
+    """All bot state files in BASE_DIR (Renko + ORB + ...)."""
+    try:
+        found = sorted(STATE_PATH.parent.glob("bot_state*.json"))
+    except Exception:
+        found = []
+    # De-dup while preserving order.
+    out = []
+    seen = set()
+    for p in found:
+        if p in seen:
+            continue
+        seen.add(p)
+        out.append(p)
+    if not out and STATE_PATH.is_file():
+        out = [STATE_PATH]
+    return out
 HOLIDAY_FILE = BASE_DIR / "data" / "nse_holidays.txt"
 IST = ZoneInfo("Asia/Kolkata")
 HOST = "127.0.0.1"
@@ -250,6 +269,52 @@ def _status() -> dict:
             unrealized = round((ltp - entry) * qty, 2)
             unrealized_pct = round((ltp - entry) / entry * 100.0, 2)
 
+    # Aggregate realized PnL across all bot state files (Renko + ORB + ...).
+    bots = []
+    all_realized = 0.0
+    all_trades = 0
+    all_unrealized = 0.0
+    for sp in _state_paths():
+        try:
+            s = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            s = {}
+        if not isinstance(s, dict):
+            s = {}
+        rp = float(s.get("realized_pnl") or 0)
+        tc = int(s.get("trades_completed") or 0)
+        all_realized += rp
+        all_trades += tc
+        pos = s.get("open_position")
+        if not isinstance(pos, dict):
+            pos = None
+        bot_unreal = None
+        bot_ltp = 0.0
+        if pos:
+            try:
+                sid = int(pos.get("security_id", 0) or 0)
+                en = float(pos.get("entry_option_price", 0) or 0)
+                q = int(pos.get("quantity", 0) or 0)
+            except (TypeError, ValueError):
+                sid, en, q = 0, 0.0, 0
+            bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
+            if bot_ltp > 0 and en > 0:
+                bot_unreal = round((bot_ltp - en) * q, 2)
+                all_unrealized += bot_unreal
+        bots.append({
+            "name": sp.stem,
+            "state_file": sp.name,
+            "realized_pnl": round(rp, 2),
+            "trades_completed": tc,
+            "halted_reason": s.get("halted_reason") or "",
+            "session_date": s.get("session_date") or "",
+            "has_position": pos is not None,
+            "open_position": pos,
+            "ltp": bot_ltp,
+            "unrealized_pnl": bot_unreal,
+        })
+    all_total = round(all_realized + all_unrealized, 2)
+
     proc = _find_bot_process()
     mode = "?"
     square_off = "-"
@@ -304,6 +369,11 @@ def _status() -> dict:
         "live_allowed": live_allowed,
         "square_off": square_off,
         "state": state,
+        "bots": bots,
+        "all_realized_pnl": round(all_realized, 2),
+        "all_trades_completed": all_trades,
+        "all_unrealized_pnl": (round(all_unrealized, 2) if all_unrealized else None),
+        "all_total_pnl": all_total,
         "position": position,
         "ltp": ltp,
         "unrealized_pnl": unrealized,
@@ -484,6 +554,10 @@ HTML_PAGE = """<!DOCTYPE html>
     <div class="row"><span>Halted reason</span><span id="sHalted">-</span></div>
   </div>
   <div class="card">
+    <h3>All Bots</h3>
+    <div id="botsBox"><div class="empty">No bot state found.</div></div>
+  </div>
+  <div class="card">
     <h3>Schedule &amp; Token</h3>
     <div class="row"><span>Token expiry</span><span id="sToken">-</span></div>
     <div class="row"><span>Holiday today</span><span id="sHoliday">-</span></div>
@@ -553,6 +627,21 @@ function renderHistory(rows){
     html += '<tr><td>' + esc(r.date) + '</td><td class="num">' + (r.trades ?? 0) + '</td><td class="num ' + cls(net) + '">' + (net >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(net)) + '</td></tr>';
   }
   html += '<tr><td><b>Total</b></td><td class="num"><b>' + rows.reduce((a,r)=>a+(r.trades||0),0) + '</b></td><td class="num ' + cls(total) + '"><b>' + (total >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(total)) + '</b></td></tr>';
+  box.innerHTML = html + '</tbody></table></div>';
+}
+
+function renderBots(bots){
+  const box = document.getElementById('botsBox');
+  if(!bots || !bots.length){ box.innerHTML = '<div class="empty">No bot state found.</div>'; return; }
+  let html = '<div class="table-wrap"><table class="trades"><thead><tr><th>Bot</th><th class="num">Trades</th><th class="num">Realized</th><th class="num">Unrealized</th><th>Open pos</th><th>Halted</th></tr></thead><tbody>';
+  for(const b of bots){
+    const rp = Number(b.realized_pnl || 0);
+    const up = (b.unrealized_pnl === null || b.unrealized_pnl === undefined) ? null : Number(b.unrealized_pnl);
+    html += '<tr><td>' + esc(b.name) + '</td><td class="num">' + (b.trades_completed ?? 0) + '</td><td class="num ' + cls(rp) + '">' + (rp>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(rp)) + '</td><td class="num ' + (up===null?'':cls(up)) + '">' + (up===null?'-':((up>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(up)))) + '</td><td>' + (b.has_position ? esc((b.open_position||{}).trading_symbol || 'yes') : '-') + '</td><td>' + esc(b.halted_reason || '-') + '</td></tr>';
+  }
+  const totR = bots.reduce((a,b)=>a+Number(b.realized_pnl||0),0);
+  const totU = bots.reduce((a,b)=>a+Number(b.unrealized_pnl||0),0);
+  html += '<tr><td><b>Total</b></td><td class="num"><b>' + bots.reduce((a,b)=>a+(b.trades_completed||0),0) + '</b></td><td class="num ' + cls(totR) + '"><b>' + (totR>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totR)) + '</b></td><td class="num ' + cls(totU) + '"><b>' + (totU>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totU)) + '</b></td><td></td><td></td></tr>';
   box.innerHTML = html + '</tbody></table></div>';
 }
 
@@ -646,6 +735,7 @@ async function refresh(){
     }
 
     const pnlEl = document.getElementById('pnl');
+    const totalPnl = (d.all_total_pnl !== null && d.all_total_pnl !== undefined) ? Number(d.all_total_pnl) : null;
     if (p && d.unrealized_pnl !== null && d.unrealized_pnl !== undefined) {
       pnlEl.textContent = (d.unrealized_pnl >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(d.unrealized_pnl));
       pnlEl.className = 'big ' + cls(d.unrealized_pnl);
@@ -654,6 +744,11 @@ async function refresh(){
       pnlEl.textContent = 'LTP n/a';
       pnlEl.className = 'big';
       document.getElementById('pnlSub').textContent = 'Option LTP could not be fetched. Retrying.';
+    } else if (totalPnl !== null) {
+      pnlEl.textContent = (totalPnl >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(totalPnl));
+      pnlEl.className = 'big ' + cls(totalPnl);
+      const n = (d.bots || []).length;
+      document.getElementById('pnlSub').textContent = 'All bots combined (realized + unrealized) | ' + n + ' bot(s)';
     } else {
       const rp = Number(d.state.realized_pnl || 0);
       pnlEl.textContent = (rp >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(rp));
@@ -687,6 +782,7 @@ async function refresh(){
     if(equityKey !== lastEquityKey){ lastEquityKey = equityKey; renderEquity(d.equity_curve); }
     const historyKey = JSON.stringify(d.history_summary || []);
     if(historyKey !== lastHistoryKey){ lastHistoryKey = historyKey; renderHistory(d.history_summary); }
+    renderBots(d.bots || []);
     const logKey = JSON.stringify(d.log || []);
     if(logKey !== lastLogKey){ lastLogKey = logKey; lastLog = d.log || []; renderLog(); }
   } catch (e) {
