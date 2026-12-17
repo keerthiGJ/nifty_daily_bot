@@ -262,11 +262,15 @@ def _status() -> dict:
             security_id = int(position.get("security_id", 0) or 0)
             entry = float(position.get("entry_option_price", 0) or 0)
             qty = int(position.get("quantity", 0) or 0)
+            direction = str(position.get("direction", "LONG") or "LONG").upper()
         except (TypeError, ValueError):
-            security_id, entry, qty = 0, 0.0, 0
+            security_id, entry, qty, direction = 0, 0.0, 0, "LONG"
         ltp = _cached_ltp(security_id) if security_id > 0 else 0.0
         if ltp > 0 and entry > 0:
-            unrealized = round((ltp - entry) * qty, 2)
+            if direction == "SHORT":
+                unrealized = round((entry - ltp) * qty, 2)
+            else:
+                unrealized = round((ltp - entry) * qty, 2)
             unrealized_pct = round((ltp - entry) / entry * 100.0, 2)
 
     # Aggregate realized PnL across all bot state files (Renko + ORB + ...).
@@ -295,11 +299,15 @@ def _status() -> dict:
                 sid = int(pos.get("security_id", 0) or 0)
                 en = float(pos.get("entry_option_price", 0) or 0)
                 q = int(pos.get("quantity", 0) or 0)
+                direction = str(pos.get("direction", "LONG") or "LONG").upper()
             except (TypeError, ValueError):
-                sid, en, q = 0, 0.0, 0
+                sid, en, q, direction = 0, 0.0, 0, "LONG"
             bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
             if bot_ltp > 0 and en > 0:
-                bot_unreal = round((bot_ltp - en) * q, 2)
+                if direction == "SHORT":
+                    bot_unreal = round((en - bot_ltp) * q, 2)
+                else:
+                    bot_unreal = round((bot_ltp - en) * q, 2)
                 all_unrealized += bot_unreal
         bots.append({
             "name": sp.stem,
@@ -313,6 +321,23 @@ def _status() -> dict:
             "ltp": bot_ltp,
             "unrealized_pnl": bot_unreal,
         })
+    # If the primary (Renko) state has no open position but another bot (e.g. ORB)
+    # does, surface that position in the Open Position card.
+    if position is None:
+        for b in bots:
+            if b.get("has_position") and isinstance(b.get("open_position"), dict):
+                position = b["open_position"]
+                ltp = b.get("ltp") or 0.0
+                unrealized = b.get("unrealized_pnl")
+                try:
+                    entry = float(position.get("entry_option_price", 0) or 0)
+                    ltpv = float(ltp or 0)
+                    if ltpv > 0 and entry > 0:
+                        unrealized_pct = round((ltpv - entry) / entry * 100.0, 2)
+                except (TypeError, ValueError):
+                    unrealized_pct = None
+                break
+
     all_total = round(all_realized + all_unrealized, 2)
 
     proc = _find_bot_process()

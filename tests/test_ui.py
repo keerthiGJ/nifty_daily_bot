@@ -186,6 +186,26 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["unrealized_pnl"], 195.0)
         self.assertAlmostEqual(status["unrealized_pct"], 0.95, places=2)
 
+    def test_multi_bot_pnl_aggregation(self):
+        # Second bot state file in the same dir should be aggregated.
+        orb_path = Path(self.tmp.name) / "bot_state_orb.json"
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 2, "realized_pnl": 100.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        orb_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 50.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+            status = ui._status()
+        self.assertEqual(len(status["bots"]), 2)
+        self.assertEqual(status["all_realized_pnl"], 150.0)
+        self.assertEqual(status["all_trades_completed"], 3)
+        names = sorted(b["name"] for b in status["bots"])
+        self.assertIn("bot_state", names)
+        self.assertIn("bot_state_orb", names)
+
     def test_mode_read_from_latest_bot_start_log(self):
         self.log_path.write_text(
             "2026-12-16 | INFO | Bot started | Mode=LIVE\n"
