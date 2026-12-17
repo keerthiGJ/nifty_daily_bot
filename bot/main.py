@@ -150,47 +150,134 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _release_instance_lock() -> None:
+_LOCK_FD: int | None = None
+
+
+def _os_lock_path() -> Path:
+    """Sidecar file used for the OS-level lock (keeps the PID file readable)."""
+    return LOCK_FILE.with_name(LOCK_FILE.name + ".oslock")
+
+
+def _os_lock_acquire(fd: int) -> bool:
+    """Try to take an exclusive, non-blocking OS-level lock on fd. Returns True on success."""
     try:
-        if LOCK_FILE.is_file() and LOCK_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
-            LOCK_FILE.unlink()
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (OSError, IOError):
+        return False
+    except Exception:
+        return False
+
+
+def _os_lock_release(fd: int) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except Exception:
+        pass
+
+
+def _release_instance_lock() -> None:
+    global _LOCK_FD
+    try:
+        if _LOCK_FD is not None:
+            _os_lock_release(_LOCK_FD)
+            try:
+                os.close(_LOCK_FD)
+            except Exception:
+                pass
+            _LOCK_FD = None
+        try:
+            _os_lock_path().unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass
+        if LOCK_FILE.is_file():
+            try:
+                raw = LOCK_FILE.read_text(encoding="utf-8").strip()
+                if raw == str(os.getpid()):
+                    LOCK_FILE.unlink()
+            except Exception:
+                pass
     except Exception:
         pass
 
 
 def _acquire_instance_lock() -> bool:
-    """Only one bot process may run per install. Atomic create, stale locks cleaned up."""
-    for _ in range(3):
+    """Only one bot process may run per state file. OS-level lock + PID check.
+
+    The OS-level exclusive lock is held on a sidecar file for the whole process
+    lifetime and is released automatically when the process dies (even on
+    SIGKILL), which prevents stale lock files from letting a second instance
+    overwrite state.
+    """
+    global _LOCK_FD
+    os_lock_file = _os_lock_path()
+    # Startup lock check: refuse if a live process already owns this state file.
+    try:
+        raw = LOCK_FILE.read_text(encoding="utf-8").strip()
+        pid = int(raw or "0")
+    except Exception:
+        pid = 0
+    if pid and pid != os.getpid() and _pid_alive(pid):
+        log.error("Another bot instance is already running (PID %d). Exiting.", pid)
+        return False
+    # Remove stale PID file (no live owner).
+    if pid and not _pid_alive(pid):
         try:
-            fd = os.open(str(LOCK_FILE), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            LOCK_FILE.unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass
+    for _ in range(5):
+        try:
+            fd = os.open(str(os_lock_file), os.O_RDWR | os.O_CREAT)
+        except Exception as exc:
+            log.error("Could not create bot lock: %s", exc)
+            return False
+        if not _os_lock_acquire(fd):
+            # Another process holds the OS lock -> refuse to start.
             try:
-                os.write(fd, str(os.getpid()).encode("utf-8"))
-            finally:
                 os.close(fd)
-            atexit.register(_release_instance_lock)
-            return True
-        except FileExistsError:
+            except Exception:
+                pass
             try:
                 raw = LOCK_FILE.read_text(encoding="utf-8").strip()
                 pid = int(raw or "0")
             except Exception:
                 pid = 0
-            if pid and _pid_alive(pid):
-                if pid == os.getpid():
-                    return True  # already held by this process
+            if pid and pid != os.getpid() and _pid_alive(pid):
                 log.error("Another bot instance is already running (PID %d). Exiting.", pid)
                 return False
-            log.warning("Removing stale bot lock (PID %s no longer alive).", pid or "?")
+            # Stale: retry.
             try:
-                LOCK_FILE.unlink()
+                os_lock_file.unlink()
             except FileNotFoundError:
                 pass
-            except Exception as exc:
-                log.error("Could not remove stale lock: %s", exc)
-                return False
+            except Exception:
+                pass
+            continue
+        # OS lock acquired. Write our PID to the (readable) lock file.
+        try:
+            with LOCK_FILE.open("w", encoding="utf-8") as fh:
+                fh.write(str(os.getpid()))
+                fh.flush()
         except Exception as exc:
-            log.error("Could not create bot lock: %s", exc)
-            return False
+            log.warning("Could not write PID to lock file: %s", exc)
+        _LOCK_FD = fd
+        atexit.register(_release_instance_lock)
+        return True
     log.error("Could not acquire bot lock after retries.")
     return False
 

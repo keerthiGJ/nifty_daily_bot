@@ -393,6 +393,38 @@ class UiJournalTests(unittest.TestCase):
             self.assertEqual(float(trades[0]["gross_pnl"]), 3055.0)
 
 
+class InstanceLockTests(unittest.TestCase):
+    def test_acquire_creates_lock_with_pid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "bot_test.lock"
+            with mock.patch.object(main, "LOCK_FILE", lock):
+                main._LOCK_FD = None
+                self.assertTrue(main._acquire_instance_lock())
+                self.assertTrue(lock.is_file())
+                self.assertEqual(lock.read_text(encoding="utf-8").strip(), str(os.getpid()))
+                main._release_instance_lock()
+                self.assertFalse(lock.exists())
+
+    def test_second_instance_blocked_when_pid_alive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "bot_test.lock"
+            lock.write_text("999999", encoding="utf-8")
+            with mock.patch.object(main, "LOCK_FILE", lock), \
+                 mock.patch.object(main, "_pid_alive", return_value=True):
+                main._LOCK_FD = None
+                self.assertFalse(main._acquire_instance_lock())
+
+    def test_stale_lock_is_reclaimed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "bot_test.lock"
+            lock.write_text("999999", encoding="utf-8")
+            with mock.patch.object(main, "LOCK_FILE", lock), \
+                 mock.patch.object(main, "_pid_alive", return_value=False):
+                main._LOCK_FD = None
+                self.assertTrue(main._acquire_instance_lock())
+                main._release_instance_lock()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
