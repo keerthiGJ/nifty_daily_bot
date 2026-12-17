@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import hmac
 import json
 import os
 import re
@@ -82,6 +83,7 @@ HOLIDAY_FILE = BASE_DIR / "data" / "nse_holidays.txt"
 IST = ZoneInfo("Asia/Kolkata")
 HOST = "127.0.0.1"
 PORT = int(os.getenv("UI_PORT", "8000"))
+DASHBOARD_TOKEN = (os.getenv("DASHBOARD_TOKEN") or "").strip()
 
 _lock = threading.Lock()
 _control_lock = threading.Lock()
@@ -864,8 +866,19 @@ async function control(action){
     if (typed !== 'LIVE') { msg.textContent = 'LIVE start cancelled.'; return; }
   }
   msg.textContent = 'Please wait...';
+  const token = sessionStorage.getItem('dash_token') || '';
+  const url = '/api/' + action + '?mode=' + encodeURIComponent(mode) + (token ? '&token=' + encodeURIComponent(token) : '');
   try {
-    const r = await fetch('/api/' + action + '?mode=' + encodeURIComponent(mode), {method:'POST'});
+    let r = await fetch(url, {method:'POST', headers: token ? {'X-Dashboard-Token': token} : {}});
+    if (r.status === 401) {
+      const entered = prompt('Dashboard token required:');
+      if (entered) {
+        sessionStorage.setItem('dash_token', entered);
+        const t2 = entered;
+        const url2 = '/api/' + action + '?mode=' + encodeURIComponent(mode) + '&token=' + encodeURIComponent(t2);
+        r = await fetch(url2, {method:'POST', headers: {'X-Dashboard-Token': t2}});
+      }
+    }
     const d = await r.json();
     msg.textContent = d.message;
   } catch (e) {
@@ -927,12 +940,28 @@ class Handler(BaseHTTPRequestHandler):
         }
         return origin in allowed
 
+    def _request_token(self) -> str:
+        token = (self.headers.get("X-Dashboard-Token") or "").strip()
+        if token:
+            return token
+        from urllib.parse import parse_qs, urlparse
+        query = parse_qs(urlparse(self.path).query)
+        return (query.get("token") or [""])[0].strip()
+
+    def _auth_ok(self) -> bool:
+        if not DASHBOARD_TOKEN:
+            return True
+        return hmac.compare_digest(self._request_token(), DASHBOARD_TOKEN)
+
     def do_POST(self) -> None:
         from urllib.parse import parse_qs, urlparse
 
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         mode = (query.get("mode") or ["paper"])[0]
+        if not self._auth_ok():
+            self._send(401, b"Unauthorized: bad or missing dashboard token", "text/plain")
+            return
         if parsed.path in ("/api/start", "/api/stop"):
             if not self._origin_allowed():
                 self._send(403, b"Forbidden: bad origin", "text/plain")
