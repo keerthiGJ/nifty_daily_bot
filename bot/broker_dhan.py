@@ -750,7 +750,8 @@ class DhanClient:
         baseline = dict(pos) if (api_ok and pos is not None) else None
 
         tx_type = self.dhan.BUY if side == "BUY" else self.dhan.SELL
-        resp = self.dhan.place_order(
+        try:
+            resp = self.dhan.place_order(
             security_id=str(contract.security_id),
             exchange_segment=self.dhan.NSE_FNO,
             transaction_type=tx_type,
@@ -760,6 +761,8 @@ class DhanClient:
             price=0,
             tag=tag[:25],
         )
+        except Exception as exc:
+            return False, 0.0, f"Order rejected: {exc}"
         if not isinstance(resp, dict) or str(resp.get("status", "")).lower() != "success":
             return False, 0.0, f"Order rejected: {resp}"
 
