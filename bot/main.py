@@ -369,7 +369,50 @@ def main() -> None:
         else:
             log.info("VIX filter OK: VIX %.2f <= %.2f", vix_value, cfg.vix_max)
 
-    state_mgr = StateManager(cfg.state_file, today_str)
+    state_mgr = StateManager(cfg.state_file, today_str, live_trading=cfg.live_trading)
+
+    # Startup broker-position reconciliation (LIVE only): a crash between order
+    # fill and state save can leave a broker position with no local state.
+    # Fail closed: halt the day instead of risking a duplicate entry.
+    if cfg.live_trading:
+        try:
+            get_pos = getattr(client, "_pos_summary", None)
+            # Prefer a whole-book fetch when the broker supports it.
+            positions = None
+            dhan = getattr(client, "dhan", None)
+            if dhan is None:
+                log.info("Startup: broker has no position book API; skipping reconciliation.")
+                resp = None
+            else:
+                try:
+                    resp = dhan.get_positions()
+                except Exception as exc:
+                    resp = None
+                    log.warning("Startup position fetch failed: %s", exc)
+            if isinstance(resp, dict) and str(resp.get("status", "")).lower() == "success":
+                data = resp.get("data") or []
+                if isinstance(data, dict):
+                    data = data.get("data") or []
+                open_broker = []
+                for item in (data if isinstance(data, list) else []):
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        net = float(item.get("netQty") or item.get("net_qty") or 0)
+                    except (TypeError, ValueError):
+                        net = 0.0
+                    if net != 0:
+                        open_broker.append(item)
+                if open_broker:
+                    if state_mgr.state.open_position is None:
+                        log.critical("Startup: broker has open position(s) but local state is empty; halting to avoid duplicate entry.")
+                        send_alert("Broker position unreconciled", f"{today_str}: broker position exists but local state is empty; manual check required.")
+                        state_mgr.set_halt("BROKER_POSITION_UNRECONCILED")
+                    else:
+                        log.info("Startup: broker position present and local state has open position; reconciled.")
+        except Exception as exc:
+            log.warning("Startup position reconciliation failed: %s", exc)
+
     renko_engine = RenkoEngine(
         box_size=cfg.renko_box_size,
         reversal_ratio=cfg.renko_reversal_ratio,
@@ -914,7 +957,7 @@ def main() -> None:
             # Bid-ask spread guard: skip illiquid / wide-spread contracts.
             if cfg.max_bid_ask_spread > 0:
                 bid_px, ask_px = client.get_bid_ask("NSE_FNO", contract.security_id)
-                if not spread_ok(bid_px, ask_px, cfg.max_bid_ask_spread):
+                if not spread_ok(bid_px, ask_px, cfg.max_bid_ask_spread, live=cfg.live_trading):
                     now_spread = time.monotonic()
                     if now_spread - last_spread_skip_log > 60:
                         log.warning(
@@ -968,6 +1011,11 @@ def main() -> None:
                             sl_order_id = ""
                             log.error("Protective SL order failed; continuing without broker SL.")
                             send_alert("Protective SL failed", f"{contract.trading_symbol} broker SL not placed (trigger {sl_trigger:.2f}).")
+                            if cfg.live_trading:
+                                try:
+                                    state_mgr.set_halt("BROKER_SL_FAILED")
+                                except Exception:
+                                    pass
                 new_pos = OpenPosition(
                     strategy=strat_name,
                     direction=direction,

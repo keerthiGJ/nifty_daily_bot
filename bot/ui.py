@@ -914,6 +914,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, b"Not found", "text/plain")
 
+    def _origin_allowed(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            # No Origin header (CLI / same-origin simple request): allow.
+            return True
+        allowed = {
+            f"http://127.0.0.1:{PORT}",
+            f"http://localhost:{PORT}",
+            f"https://127.0.0.1:{PORT}",
+            f"https://localhost:{PORT}",
+        }
+        return origin in allowed
+
     def do_POST(self) -> None:
         from urllib.parse import parse_qs, urlparse
 
@@ -921,6 +934,9 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         mode = (query.get("mode") or ["paper"])[0]
         if parsed.path in ("/api/start", "/api/stop"):
+            if not self._origin_allowed():
+                self._send(403, b"Forbidden: bad origin", "text/plain")
+                return
             try:
                 if parsed.path == "/api/start":
                     ok, message = _start_bot(mode)

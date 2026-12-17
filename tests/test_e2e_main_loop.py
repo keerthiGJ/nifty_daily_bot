@@ -126,6 +126,10 @@ class FakeBroker:
     def get_bid_ask(self, segment, security_id):
         return self.bid_ask
 
+    def get_positions(self):
+        # Default: no open broker positions (flat book).
+        return {"status": "success", "data": []}
+
     def resolve_atm_contract(self, spot, direction, strike_step=50):
         opt = "CE" if direction == "LONG" else "PE"
         return OptionContract(security_id=64062 if opt == "CE" else 64063,

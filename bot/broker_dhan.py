@@ -27,8 +27,12 @@ IST = ZoneInfo("Asia/Kolkata")
 log = logging.getLogger("nifty_bot.dhan")
 
 
-def spread_ok(bid: float, ask: float, max_spread: float) -> bool:
-    """True when bid-ask spread is within limit. 0 limit disables. Missing quote passes."""
+def spread_ok(bid: float, ask: float, max_spread: float, live: bool = False) -> bool:
+    """True when bid-ask spread is within limit. 0 limit disables.
+
+    In PAPER mode a missing quote passes (fail open) so tests/sims are not blocked.
+    In LIVE mode a missing/invalid quote fails closed so entries are not made blind.
+    """
     try:
         cap = float(max_spread)
     except (TypeError, ValueError):
@@ -39,9 +43,9 @@ def spread_ok(bid: float, ask: float, max_spread: float) -> bool:
         b = float(bid or 0.0)
         a = float(ask or 0.0)
     except (TypeError, ValueError):
-        return True
+        return not live
     if b <= 0 or a <= 0 or a < b:
-        return True
+        return not live
     return (a - b) <= cap
 
 

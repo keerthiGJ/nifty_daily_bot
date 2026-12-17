@@ -372,7 +372,7 @@ class UiJournalTests(unittest.TestCase):
             self.assertEqual(len(trades), 2)
 
     def test_orb_short_journal_row_regression(self):
-        # Corrected ORB SHORT row must keep the flipped (positive) pnl.
+        # A bought PE that loses premium (entry 222.60 -> exit 175.60) must read as a loss.
         with tempfile.TemporaryDirectory() as tmp:
             jp = Path(tmp) / "journal.csv"
             with jp.open("w", newline="", encoding="utf-8") as fh:
@@ -382,15 +382,15 @@ class UiJournalTests(unittest.TestCase):
                             "session_date": "2026-12-17", "strategy": "ORB",
                             "direction": "SHORT", "quantity": "65",
                             "entry_option_price": "222.6", "exit_option_price": "175.6",
-                            "pnl": "2985.22", "gross_pnl": "3055.0", "charges": "69.78",
+                            "pnl": "-3124.78", "gross_pnl": "-3055.0", "charges": "69.78",
                             "exit_reason": "DAILY_TOTAL_MAX_LOSS"})
             with mock.patch.object(ui, "JOURNAL_PATH", jp):
                 trades = ui._load_trades()
             self.assertEqual(len(trades), 1)
             self.assertEqual(trades[0]["strategy"], "ORB")
             self.assertEqual(trades[0]["direction"], "SHORT")
-            self.assertEqual(float(trades[0]["pnl"]), 2985.22)
-            self.assertEqual(float(trades[0]["gross_pnl"]), 3055.0)
+            self.assertEqual(float(trades[0]["pnl"]), -3124.78)
+            self.assertEqual(float(trades[0]["gross_pnl"]), -3055.0)
 
 
 class InstanceLockTests(unittest.TestCase):

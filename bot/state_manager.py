@@ -41,9 +41,13 @@ class DailyState:
 
 
 class StateManager:
-    def __init__(self, path: Path, session_date: str) -> None:
+    def __init__(self, path: Path, session_date: str, live_trading: bool | None = None) -> None:
         self.path = path
         self.session_date = session_date
+        if live_trading is None:
+            self.live_trading = str(os.getenv("LIVE_TRADING", "false")).strip().lower() in ("1", "true", "yes", "on")
+        else:
+            self.live_trading = bool(live_trading)
         self.state = self._load_or_init()
 
     @property
@@ -129,7 +133,7 @@ class StateManager:
         return self.state
 
     def can_open_new_trade(self) -> tuple[bool, str]:
-        is_live = str(os.getenv("LIVE_TRADING", "false")).strip().lower() in ("1", "true", "yes", "on")
+        is_live = self.live_trading
         if self.state.open_position is not None:
             return False, "Position already open"
         if is_live:
