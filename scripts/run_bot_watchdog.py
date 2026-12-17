@@ -33,8 +33,10 @@ from datetime import date as _date
 from bot.notifier import send_alert  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
-LOCK_FILE = ROOT / "bot.lock"
-STOP_FLAG = ROOT / "stop.flag"
+import re as _re
+_STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", Path(os.getenv("STATE_FILE", "bot_state.json")).stem or "bot_state")
+LOCK_FILE = ROOT / f"bot_{_STATE_TAG}.lock"
+STOP_FLAG = ROOT / f"stop_{_STATE_TAG}.flag"
 HOLIDAY_FILE = ROOT / "data" / "nse_holidays.txt"
 WATCHDOG_LOG = ROOT / "watchdog.log"
 WATCHDOG_LOG_MAX_BYTES = 2 * 1024 * 1024

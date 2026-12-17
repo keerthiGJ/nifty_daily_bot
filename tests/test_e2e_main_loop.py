@@ -690,6 +690,12 @@ class TestEntryFilters:
         h.run()
         assert h.broker.orders == [] and "PAPER OI filter skip" in h.alert_titles()
 
+    def test_E2E51_vix_filter_blocks_entry_when_vix_high(self, h):
+        h.env(VIX_FILTER_ENABLED="true", VIX_MAX="10", VIX_SECURITY_ID="13")
+        h.renko(default=ENTER_LONG)
+        h.run()
+        assert h.broker.orders == [] and "VIX filter" in h.alert_titles()
+
 
 # ====================================================================== data quality
 class TestDataQuality:

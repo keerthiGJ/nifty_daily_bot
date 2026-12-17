@@ -324,6 +324,12 @@ def main() -> None:
     now_ist = datetime.now(IST)
     today_str = now_ist.strftime("%Y-%m-%d")
 
+    skip_days = paper_filters.parse_skip_trading_days(cfg.skip_trading_days)
+    if now_ist.weekday() in skip_days:
+        log.info("Today (%s) is in SKIP_TRADING_DAYS (%s). Exiting.", today_str, cfg.skip_trading_days)
+        send_alert("Skip day", f"{today_str}: weekday {now_ist.weekday()} in skip list.")
+        return
+
     strat_name, is_weekday = _active_strategy_for_today(now_ist)
     if not is_weekday:
         log.info("Today (%s) is %s. Exiting.", today_str, strat_name)
@@ -342,6 +348,26 @@ def main() -> None:
         log.error("Dhan session validation failed: %s", exc)
         send_alert("Bot startup failed", f"Dhan session validation failed: {exc}")
         raise
+
+    # VIX filter (opt-in): block fresh entries when India VIX is elevated.
+    vix_blocked = False
+    vix_value = 0.0
+    if cfg.vix_filter_enabled and cfg.vix_max > 0:
+        try:
+            vix_value = float(client.get_ltp("IDX_I", cfg.vix_security_id))
+        except Exception as exc:
+            vix_value = 0.0
+            log.warning("VIX fetch failed: %s", exc)
+        if vix_value <= 0:
+            vix_blocked = True
+            log.warning("VIX unavailable; entries blocked (fail closed).")
+            send_alert("VIX filter", f"{today_str}: VIX unavailable; entries blocked.")
+        elif vix_value > cfg.vix_max:
+            vix_blocked = True
+            log.warning("VIX %.2f > %.2f; entries blocked today.", vix_value, cfg.vix_max)
+            send_alert("VIX filter", f"{today_str}: VIX {vix_value:.2f} > {cfg.vix_max:.2f}; entries blocked.")
+        else:
+            log.info("VIX filter OK: VIX %.2f <= %.2f", vix_value, cfg.vix_max)
 
     state_mgr = StateManager(cfg.state_file, today_str)
     renko_engine = RenkoEngine(
@@ -428,6 +454,7 @@ def main() -> None:
     )
 
     def finalize_exit(pos: OpenPosition, reason: str, exit_px: float, info: str, halt_day: bool) -> None:
+        nonlocal consecutive_losses, cooldown_active
         gross_pnl, charges, pnl = net_trade_pnl(
             pos.entry_option_price,
             exit_px,
@@ -454,6 +481,14 @@ def main() -> None:
                 "charges": charges,
             }
         )
+        if pnl < 0:
+            consecutive_losses += 1
+        else:
+            consecutive_losses = 0
+        if cfg.consecutive_loss_limit > 0 and consecutive_losses >= cfg.consecutive_loss_limit and cfg.consecutive_loss_cooldown:
+            cooldown_active = True
+            log.warning("Consecutive loss limit reached (%d). Entries disabled for the rest of the day.", consecutive_losses)
+            send_alert("Consecutive loss cooldown", f"{consecutive_losses} losses in a row. Entries disabled for today.")
         if pos.strategy == "Renko":
             renko_engine.update_previous_trade_direction(pos.direction)
         persist_engine_state()
@@ -581,6 +616,23 @@ def main() -> None:
 
     entry_cutoff = paper_filters.effective_last_entry_time(cfg, STRATEGY_MODE)
     paper_filter = paper_filters.prepare_paper_pf_filter(client, cfg, now_ist.date())
+    gap_blocked = False
+    gap_prev_close = 0.0
+    gap_reason = ""
+    if cfg.gap_filter_enabled and cfg.gap_max_pct > 0:
+        gap_blocked, gap_reason, gap_prev_close = paper_filters.prepare_gap_filter(client, cfg, now_ist.date())
+        if gap_blocked:
+            log.warning("GAP filter: entries blocked | %s", gap_reason)
+            send_alert("Gap filter", f"{today_str}: entries blocked ({gap_reason}).")
+        else:
+            log.info("GAP filter armed | %s", gap_reason)
+    pivot_level = 0.0
+    if cfg.pivot_filter_enabled and cfg.pivot_proximity_pct > 0:
+        pivot_level = paper_filters.prepare_pivot_level(client, now_ist.date())
+        if pivot_level > 0:
+            log.info("Pivot filter armed | pivot %.2f", pivot_level)
+        else:
+            log.warning("Pivot filter: previous-day data unavailable; inactive.")
     if paper_filter.active:
         if paper_filter.allowed:
             log.info(
@@ -604,6 +656,42 @@ def main() -> None:
     oi_error_at = 0.0
     oi_block_alerted = False
     last_entry_fail_at = 0.0
+    gap_evaluated = False
+    consecutive_losses = 0
+    cooldown_active = False
+
+    def _entry_blocked(direction=None):
+        """Return a non-empty reason if any entry filter blocks a fresh trade."""
+        if event_today or expiry_today:
+            return "event/expiry day"
+        if paper_filter.active and not paper_filter.allowed:
+            return "PAPER PF filter"
+        if vix_blocked:
+            return "VIX filter"
+        if gap_blocked:
+            return "GAP filter"
+        if cooldown_active:
+            return "consecutive-loss cooldown"
+        if cfg.consolidation_filter_enabled and cfg.consolidation_min_range_pct > 0:
+            if not paper_filters.consolidation_ok(ohlc_1m, cfg.consolidation_bars, cfg.consolidation_min_range_pct):
+                return "consolidation filter"
+        if cfg.pivot_filter_enabled and cfg.pivot_proximity_pct > 0 and pivot_level > 0:
+            try:
+                _spot = client.get_ltp(cfg.nifty_exchange_segment, cfg.nifty_security_id)
+                if _spot and _spot > 0 and paper_filters.near_pivot(_spot, pivot_level, cfg.pivot_proximity_pct):
+                    return "pivot filter"
+            except Exception:
+                pass
+        if cfg.no_trade_start <= cur_time < cfg.no_trade_end:
+            return "no-trade window"
+        if cur_time >= entry_cutoff:
+            return "late-entry cutoff"
+        if direction is not None:
+            if cfg.mtf_filter_enabled and not paper_filters.mtf_trend_ok(ohlc_1m, direction):
+                return "MTF filter"
+            if not paper_filters.wick_ratio_ok(ohlc_1m, direction, cfg.entry_wick_max_pct):
+                return "wick filter"
+        return ""
 
     while not _stop_requested():
         now_ist = datetime.now(IST)
@@ -692,6 +780,16 @@ def main() -> None:
                 log.warning("No complete 1m candles available yet.")
                 time.sleep(cfg.poll_seconds)
                 continue
+            # Evaluate opening gap once (gap filter).
+            if cfg.gap_filter_enabled and cfg.gap_max_pct > 0 and not gap_evaluated and gap_prev_close > 0:
+                gap_evaluated = True
+                blocked, reason = paper_filters.gap_blocked_now(ohlc_1m, now_ist.date(), gap_prev_close, cfg.gap_max_pct)
+                if blocked:
+                    gap_blocked = True
+                    log.warning("GAP filter: %s", reason)
+                    send_alert("Gap filter", f"{today_str}: {reason}.")
+                else:
+                    log.info("GAP filter OK: %s", reason)
 
         # 6. Stale data guard (holiday / feed down): do not trade on old bars.
         age = _data_age_seconds(ohlc_1m, datetime.now(IST))
@@ -739,29 +837,51 @@ def main() -> None:
         if open_pos is not None:
             if decision.action == "EXIT":
                 flatten(open_pos, decision.exit_reason or "SIGNAL_EXIT", halt_day=False)
-            elif decision.rr_armed != open_pos.rr_armed:
-                open_pos.rr_armed = decision.rr_armed
-                state_mgr.set_open_position(open_pos)
+            else:
+                if decision.rr_armed != open_pos.rr_armed:
+                    open_pos.rr_armed = decision.rr_armed
+                    state_mgr.set_open_position(open_pos)
+                # Trailing stop-loss (opt-in): ratchet stop in favorable direction.
+                if cfg.trailing_sl_enabled and cfg.trailing_sl_points > 0:
+                    try:
+                        spot = client.get_ltp(cfg.nifty_exchange_segment, cfg.nifty_security_id)
+                        if spot and spot > 0:
+                            if open_pos.direction == "LONG":
+                                profit = spot - open_pos.entry_underlying
+                                if profit >= cfg.trailing_sl_points:
+                                    new_stop = spot - cfg.trailing_sl_points
+                                    if new_stop > open_pos.stop_underlying:
+                                        open_pos.stop_underlying = new_stop
+                                        state_mgr.set_open_position(open_pos)
+                                        log.info("Trailing SL raised to %.2f (spot %.2f)", new_stop, spot)
+                            else:
+                                profit = open_pos.entry_underlying - spot
+                                if profit >= cfg.trailing_sl_points:
+                                    new_stop = spot + cfg.trailing_sl_points
+                                    if new_stop < open_pos.stop_underlying:
+                                        open_pos.stop_underlying = new_stop
+                                        state_mgr.set_open_position(open_pos)
+                                        log.info("Trailing SL lowered to %.2f (spot %.2f)", new_stop, spot)
+                    except Exception as exc:
+                        log.warning("Trailing SL update failed: %s", exc)
             time.sleep(cfg.poll_seconds)
             continue
 
-        # 9. Fresh-entry filters: event day, PAPER PF filter, midday chop window, late-entry cutoff
-        if event_today or expiry_today:
-            time.sleep(cfg.poll_seconds)
-            continue
-        if paper_filter.active and not paper_filter.allowed:
-            time.sleep(cfg.poll_seconds)
-            continue
-        if cfg.no_trade_start <= cur_time < cfg.no_trade_end:
-            time.sleep(cfg.poll_seconds)
-            continue
-        if cur_time >= entry_cutoff:
+        # 9. Fresh-entry filters (consolidated)
+        _block = _entry_blocked()
+        if _block:
+            log.info("Entry blocked: %s", _block)
             time.sleep(cfg.poll_seconds)
             continue
 
         # 10. Process fresh ENTER_LONG / ENTER_SHORT
         if decision.action in ("ENTER_LONG", "ENTER_SHORT"):
             direction = "LONG" if decision.action == "ENTER_LONG" else "SHORT"
+            _block = _entry_blocked(direction)
+            if _block:
+                log.info("Entry blocked: %s", _block)
+                time.sleep(cfg.poll_seconds)
+                continue
             if paper_filters.is_oi_filter_active(cfg):
                 now_oi = time.monotonic()
                 metrics = None
@@ -816,6 +936,10 @@ def main() -> None:
                 lots = cfg.orb_lots
             else:
                 lots = cfg.renko_lots
+            if cfg.vix_lot_scaling_enabled and vix_value > cfg.vix_high_level:
+                lots = min(lots, cfg.vix_high_lots)
+                log.info("VIX lot scaling: VIX %.2f > %.2f, lots capped to %d.", vix_value, cfg.vix_high_level, lots)
+            lots = max(1, int(lots))
             qty = lots * contract.lot_size
 
             ok, fill_px, order_id = client.execute_market_order(

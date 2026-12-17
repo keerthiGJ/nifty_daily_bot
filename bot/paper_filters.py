@@ -52,6 +52,22 @@ def is_active(cfg) -> bool:
     return (not bool(cfg.live_trading)) and bool(cfg.paper_pf_filter_enabled)
 
 
+def parse_skip_trading_days(raw: str) -> set[int]:
+    """Parse a comma list of weekday ints (0=Monday). Invalid entries ignored."""
+    out: set[int] = set()
+    for part in str(raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            d = int(part)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= d <= 6:
+            out.add(d)
+    return out
+
+
 def is_oi_filter_active(cfg) -> bool:
     """True only in PAPER mode with the optional option-chain filter enabled."""
     return (not bool(cfg.live_trading)) and bool(cfg.paper_oi_filter_enabled)
@@ -142,6 +158,182 @@ def evaluate_paper_pf_filter(cfg, daily: pd.DataFrame | None, today: date) -> Pa
     if violations:
         return PaperPFFilterState(True, False, "; ".join(violations), prev_range, atr14)
     return PaperPFFilterState(True, True, f"prev day range {prev_range:.2f}%, ATR14 {atr14:.2f}%", prev_range, atr14)
+
+
+def prepare_gap_filter(client, cfg, today: date) -> tuple[bool, str, float]:
+    """Return (blocked, reason, prev_close) for the opening-gap filter.
+
+    Inactive when disabled. Fetches prior daily data; if fetch fails, entries
+    are blocked (fail closed) when enabled.
+    """
+    if not bool(getattr(cfg, "gap_filter_enabled", False)):
+        return False, "gap filter inactive", 0.0
+    max_pct = float(getattr(cfg, "gap_max_pct", 0.0) or 0.0)
+    if max_pct <= 0:
+        return False, "gap filter disabled (threshold 0)", 0.0
+    try:
+        daily = client.fetch_nifty_daily_ohlc(days=10)
+    except Exception as exc:
+        return True, f"prior-day data unavailable ({exc})", 0.0
+    df = _normalize_daily(daily, today)
+    if df.empty:
+        return True, "insufficient prior-day history for gap filter", 0.0
+    prev_close = float(df.iloc[-1]["close"])
+    if prev_close <= 0:
+        return True, "invalid previous close for gap filter", 0.0
+    return False, f"prev close {prev_close:.2f}", prev_close
+
+
+def wick_ratio_ok(ohlc_1m, direction: str, max_pct: float) -> bool:
+    """Return True if the last bar's wick ratio is within max_pct (0 disables)."""
+    if max_pct is None or float(max_pct) <= 0:
+        return True
+    if ohlc_1m is None:
+        return True
+    try:
+        import pandas as pd
+        df = ohlc_1m
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            return True
+        last = df.iloc[-1]
+        high = float(last["high"])
+        low = float(last["low"])
+        close = float(last["close"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    rng = high - low
+    if rng <= 0:
+        return True
+    if str(direction).upper() == "LONG":
+        ratio = (high - close) / rng
+    else:
+        ratio = (close - low) / rng
+    return bool(ratio <= float(max_pct))
+
+
+def consolidation_ok(ohlc_1m, bars: int, min_range_pct: float) -> bool:
+    """Return True if recent bars show enough range (not consolidating)."""
+    if min_range_pct is None or float(min_range_pct) <= 0:
+        return True
+    if ohlc_1m is None:
+        return True
+    try:
+        import pandas as pd
+        df = ohlc_1m
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            return True
+        n = max(1, int(bars or 1))
+        tail = df.tail(n)
+        hi = float(tail["high"].max())
+        lo = float(tail["low"].min())
+        last_close = float(tail.iloc[-1]["close"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    if last_close <= 0:
+        return True
+    rng_pct = (hi - lo) / last_close * 100.0
+    return bool(rng_pct >= float(min_range_pct))
+
+
+def compute_pivot(prev_high: float, prev_low: float, prev_close: float) -> float:
+    """Classic daily pivot from previous day HLC."""
+    try:
+        h, l, c = float(prev_high), float(prev_low), float(prev_close)
+    except (TypeError, ValueError):
+        return 0.0
+    if h <= 0 or l <= 0 or c <= 0:
+        return 0.0
+    return (h + l + c) / 3.0
+
+
+def near_pivot(spot: float, pivot: float, proximity_pct: float) -> bool:
+    """Return True if spot is within proximity_pct of pivot."""
+    if proximity_pct is None or float(proximity_pct) <= 0:
+        return False
+    try:
+        s, p = float(spot), float(pivot)
+    except (TypeError, ValueError):
+        return False
+    if s <= 0 or p <= 0:
+        return False
+    return abs(s - p) / s * 100.0 <= float(proximity_pct)
+
+
+def prepare_pivot_level(client, today: date) -> float:
+    """Return classic pivot from the last completed trading day (0.0 on failure)."""
+    try:
+        daily = client.fetch_nifty_daily_ohlc(days=5)
+    except Exception:
+        return 0.0
+    df = _normalize_daily(daily, today)
+    if df.empty:
+        return 0.0
+    last = df.iloc[-1]
+    return compute_pivot(float(last["high"]), float(last["low"]), float(last["close"]))
+
+
+def mtf_trend_ok(ohlc_1m, direction: str) -> bool:
+    """Return True if the 5m trend agrees with direction (EMA9 vs EMA21).
+
+    Returns True when there is not enough data to decide (fail open).
+    """
+    if ohlc_1m is None:
+        return True
+    try:
+        import pandas as pd
+        df = ohlc_1m
+        if not isinstance(df, pd.DataFrame) or df.empty or "timestamp" not in df.columns:
+            return True
+        work = df.copy()
+        work["timestamp"] = pd.to_datetime(work["timestamp"], errors="coerce")
+        work = work.dropna(subset=["timestamp", "close"])
+        if work.empty:
+            return True
+        work = work.set_index("timestamp").sort_index()
+        bars5 = work.resample("5min", label="right", closed="right").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last"}
+        ).dropna(subset=["close"])
+        if len(bars5) < 22:
+            return True
+        close = bars5["close"]
+        ema9 = close.ewm(span=9, adjust=False).mean()
+        ema21 = close.ewm(span=21, adjust=False).mean()
+        last_close = float(close.iloc[-1])
+        last_ema9 = float(ema9.iloc[-1])
+        last_ema21 = float(ema21.iloc[-1])
+    except Exception:
+        return True
+    d = str(direction).upper()
+    if d == "LONG":
+        return bool(last_ema9 > last_ema21 and last_close > last_ema9)
+    if d == "SHORT":
+        return bool(last_ema9 < last_ema21 and last_close < last_ema9)
+    return True
+
+
+def gap_blocked_now(ohlc_1m, today: date, prev_close: float, max_pct: float) -> tuple[bool, str]:
+    """Evaluate the opening gap from the first bar of today. Returns (blocked, reason)."""
+    if max_pct is None or float(max_pct) <= 0 or prev_close is None or float(prev_close) <= 0:
+        return False, "gap filter inactive"
+    if ohlc_1m is None:
+        return False, "no ohlc"
+    try:
+        import pandas as pd
+        df = ohlc_1m
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            return False, "no ohlc"
+        work = df.copy()
+        work["_ts"] = pd.to_datetime(work["timestamp"], errors="coerce")
+        today_bars = work[work["_ts"].dt.date == today]
+        if today_bars.empty:
+            return False, "no today bars"
+        today_open = float(today_bars.iloc[0]["open"])
+    except Exception as exc:
+        return True, f"gap eval failed ({exc})"
+    gap_pct = abs(today_open - float(prev_close)) / float(prev_close) * 100.0
+    if gap_pct > float(max_pct):
+        return True, f"opening gap {gap_pct:.2f}% > {float(max_pct):.2f}% (open {today_open:.2f} vs prev close {float(prev_close):.2f})"
+    return False, f"opening gap {gap_pct:.2f}% <= {float(max_pct):.2f}%"
 
 
 def prepare_paper_pf_filter(client, cfg, today: date) -> PaperPFFilterState:
