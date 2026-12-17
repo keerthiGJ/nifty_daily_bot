@@ -109,7 +109,7 @@ class BotConfig:
         renko_lots = max(1, int(os.getenv("RENKO_LOTS", "1")))
         bb_lots = max(1, int(os.getenv("BOLLINGER_LOTS", "1")))
         orb_lots = max(1, int(os.getenv("ORB_LOTS", "1")))
-        renko_max_loss = float(os.getenv("RENKO_MAX_LOSS", "5500.0"))
+        renko_max_loss = float(os.getenv("RENKO_MAX_LOSS", "3500.0"))
         bb_max_loss = float(os.getenv("BOLLINGER_MAX_LOSS", "3500.0"))
         orb_max_loss = float(os.getenv("ORB_MAX_LOSS", "3500.0"))
         if renko_max_loss <= 0 or bb_max_loss <= 0:
@@ -139,8 +139,8 @@ class BotConfig:
             ohlc_poll_seconds=max(5, int(os.getenv("OHLC_POLL_SECONDS", "15"))),
             state_file=state_file_path,
             log_file=log_file_path,
-            daily_total_max_loss=max(0.0, float(os.getenv("DAILY_TOTAL_MAX_LOSS", "3000.0"))),
-            broker_sl_enabled=_env_bool("BROKER_SL_ENABLED", False),
+            daily_total_max_loss=max(0.0, float(os.getenv("DAILY_TOTAL_MAX_LOSS", "5000.0"))),
+            broker_sl_enabled=_env_bool("BROKER_SL_ENABLED", True),
             renko_anchor=(os.getenv("RENKO_ANCHOR", "first_close").strip().lower() or "first_close"),
             log_max_bytes=max(0, int(os.getenv("LOG_MAX_BYTES", str(5 * 1024 * 1024)))),
             last_entry_time=_parse_hhmm(os.getenv("LAST_ENTRY_TIME", "13:30"), "13:30"),
