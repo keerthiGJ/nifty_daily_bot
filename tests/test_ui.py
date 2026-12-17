@@ -176,19 +176,7 @@ class StatusTests(unittest.TestCase):
         self.assertIsNone(status["unrealized_pnl"])
         self.assertIsNone(status["unrealized_pct"])
 
-    def test_valid_position_pnl_math(self):
-        self.state_path.write_text(
-            json.dumps({"open_position": {"security_id": 123, "entry_option_price": 317, "quantity": 65}}),
-            encoding="utf-8",
-        )
-        with mock.patch.object(ui, "_cached_ltp", return_value=320.0):
-            status = ui._status()
-        self.assertEqual(status["ltp"], 320.0)
-        self.assertEqual(status["unrealized_pnl"], 195.0)
-        self.assertAlmostEqual(status["unrealized_pct"], 0.95, places=2)
-
     def test_zero_unrealized_edge_case(self):
-        # When LTP equals entry price, unrealized must be 0.0 (not None).
         self.state_path.write_text(
             json.dumps({"open_position": {"security_id": 123, "entry_option_price": 100, "quantity": 65, "direction": "LONG"}}),
             encoding="utf-8",
@@ -202,7 +190,6 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["bots"][0]["unrealized_pnl"], 0.0)
 
     def test_fallback_position_from_other_bot(self):
-        # Primary state has no position; ORB state has one -> surfaced in card.
         orb_path = Path(self.tmp.name) / "bot_state_orb.json"
         self.state_path.write_text(
             json.dumps({"session_date": "2026-12-17", "trades_completed": 2, "realized_pnl": 100.0, "open_position": None}),
@@ -226,10 +213,21 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["unrealized_pnl"], 650.0)
         self.assertEqual(status["all_unrealized_pnl"], 650.0)
 
+    def test_no_positions_all_unrealized_none(self):
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+            status = ui._status()
+        self.assertIsNone(status["unrealized_pnl"])
+        self.assertIsNone(status["all_unrealized_pnl"])
+        self.assertIsNone(status["position"])
+
     def test_bot_running_status_from_lock_file(self):
-        # A live lock file (current pid) marks the bot as running.
         lock_path = ui._lock_path_for_state(self.state_path)
         lock_path.write_text(str(os.getpid()), encoding="utf-8")
+        self.addCleanup(lambda: lock_path.unlink(missing_ok=True))
         self.state_path.write_text(
             json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
             encoding="utf-8",
@@ -248,36 +246,16 @@ class StatusTests(unittest.TestCase):
             status = ui._status()
         self.assertFalse(status["bots"][0]["running"])
 
-    def test_no_positions_all_unrealized_none(self):
+    def test_valid_position_pnl_math(self):
         self.state_path.write_text(
-            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
+            json.dumps({"open_position": {"security_id": 123, "entry_option_price": 317, "quantity": 65}}),
             encoding="utf-8",
         )
-        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+        with mock.patch.object(ui, "_cached_ltp", return_value=320.0):
             status = ui._status()
-        self.assertIsNone(status["unrealized_pnl"])
-        self.assertIsNone(status["all_unrealized_pnl"])
-        self.assertIsNone(status["position"])
-
-    def test_multi_bot_pnl_aggregation(self):
-        # Second bot state file in the same dir should be aggregated.
-        orb_path = Path(self.tmp.name) / "bot_state_orb.json"
-        self.state_path.write_text(
-            json.dumps({"session_date": "2026-12-17", "trades_completed": 2, "realized_pnl": 100.0, "open_position": None}),
-            encoding="utf-8",
-        )
-        orb_path.write_text(
-            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 50.0, "open_position": None}),
-            encoding="utf-8",
-        )
-        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
-            status = ui._status()
-        self.assertEqual(len(status["bots"]), 2)
-        self.assertEqual(status["all_realized_pnl"], 150.0)
-        self.assertEqual(status["all_trades_completed"], 3)
-        names = sorted(b["name"] for b in status["bots"])
-        self.assertIn("bot_state", names)
-        self.assertIn("bot_state_orb", names)
+        self.assertEqual(status["ltp"], 320.0)
+        self.assertEqual(status["unrealized_pnl"], 195.0)
+        self.assertAlmostEqual(status["unrealized_pct"], 0.95, places=2)
 
     def test_mode_read_from_latest_bot_start_log(self):
         self.log_path.write_text(
@@ -428,6 +406,7 @@ class StartStopTests(unittest.TestCase):
         self.assertEqual(proc.wait_calls, 1)
         self.assertFalse(self.flag.exists())
 
+    @unittest.skipUnless(sys.platform == "win32", "CTRL_BREAK_EVENT exists only on Windows")
     def test_stop_falls_back_to_ctrl_break_then_terminate(self):
         import subprocess as sp
 

@@ -53,12 +53,9 @@ def main() -> None:
     print(f"Quantity         : {qty}")
     print(f"Entry price      : Rs. {entry:.2f}")
     if ltp > 0:
-        if direction == "SHORT":
-            pnl = (entry - ltp) * qty
-            pct = ((entry - ltp) / entry * 100.0) if entry > 0 else 0.0
-        else:
-            pnl = (ltp - entry) * qty
-            pct = ((ltp - entry) / entry * 100.0) if entry > 0 else 0.0
+        # Bot always BUYs the option, so PnL is (ltp - entry) * qty for both.
+        pnl = (ltp - entry) * qty
+        pct = ((ltp - entry) / entry * 100.0) if entry > 0 else 0.0
         print(f"Option LTP       : Rs. {ltp:.2f}")
         print(f"Unrealized PnL   : Rs. {pnl:+.2f} ({pct:+.2f}%)")
     else:

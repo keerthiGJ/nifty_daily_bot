@@ -1,0 +1,294 @@
+test_id,level,file,class,pytest_name,scenario
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK01,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK01_spread_ok,spread ok
+BRK02,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK02_extract_bid_ask_shapes,extract bid ask shapes
+BRK03,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK03_extract_bid_ask_bad_input,extract bid ask bad input
+BRK03,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK03_extract_bid_ask_bad_input,extract bid ask bad input
+BRK03,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK03_extract_bid_ask_bad_input,extract bid ask bad input
+BRK03,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK03_extract_bid_ask_bad_input,extract bid ask bad input
+BRK03,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK03_extract_bid_ask_bad_input,extract bid ask bad input
+BRK04,Integration (mock broker),test_broker_live_paths.py,TestSpread,test_BRK04_get_bid_ask_exception_returns_zero,get bid ask exception returns zero
+BRK10,Integration (mock broker),test_broker_live_paths.py,TestRetry,test_BRK10_first_try_success,first try success
+BRK11,Integration (mock broker),test_broker_live_paths.py,TestRetry,test_BRK11_retries_then_raises_runtimeerror,retries then raises runtimeerror
+BRK12,Integration (mock broker),test_broker_live_paths.py,TestRetry,test_BRK12_exception_then_success,exception then success
+BRK13,Integration (mock broker),test_broker_live_paths.py,TestRetry,test_BRK13_validate_session_failure_propagates,validate session failure propagates
+BRK14,Integration (mock broker),test_broker_live_paths.py,TestRetry,test_BRK14_validate_session_ok,validate session ok
+BRK20,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK20_epoch_seconds_to_ist_naive,epoch seconds to ist naive
+BRK21,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK21_epoch_millis,epoch millis
+BRK22,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK22_iso_strings,iso strings
+BRK22b,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK22b_single_row_iso_string,single row iso string
+BRK23,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK23_sorted_and_deduped,sorted and deduped
+BRK24,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK24_empty_raises,empty raises
+BRK25,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK25_missing_timestamp_column,missing timestamp column
+BRK26,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK26_all_nan_rows_raise,all nan rows raise
+BRK27,Integration (mock broker),test_broker_live_paths.py,TestOhlcParse,test_BRK27_fetch_1m_uses_index_security_13,fetch 1m uses index security 13
+BRK30,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK30_live_buy_happy_path,live buy happy path
+BRK31,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK31_tag_truncated_to_25_chars,tag truncated to 25 chars
+BRK32,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK32_rejected_response,rejected response
+BRK33,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK33_non_dict_response_treated_as_rejected,non dict response treated as rejected
+BRK34,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK34_missing_order_id,missing order id
+BRK35,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK35_terminal_failed_order_status,terminal failed order status
+BRK35,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK35_terminal_failed_order_status,terminal failed order status
+BRK35,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK35_terminal_failed_order_status,terminal failed order status
+BRK36,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK36_unconfirmed_returns_order_unknown_and_never_resends,unconfirmed returns order unknown and never resends
+BRK37,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK37_order_book_lag_fill_detected_from_positions,order book lag fill detected from positions
+BRK38,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK38_live_sell_happy_path,live sell happy path
+BRK39,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK39_paper_sell_slippage_lowers_price,paper sell slippage lowers price
+BRK40,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK40_paper_buy_slippage_raises_price,paper buy slippage raises price
+BRK41,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK41_paper_never_calls_broker_place_order,paper never calls broker place order
+BRK42,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK42_resolve_order_filled_by_order_book,resolve order filled by order book
+BRK43,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK43_order_status_exception_is_unknown,order status exception is unknown
+BRK44,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK44_order_status_bad_payload_unknown,order status bad payload unknown
+BRK44,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK44_order_status_bad_payload_unknown,order status bad payload unknown
+BRK44,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK44_order_status_bad_payload_unknown,order status bad payload unknown
+BRK44,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK44_order_status_bad_payload_unknown,order status bad payload unknown
+BRK45,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK45_traded_without_price_stays_pending,traded without price stays pending
+BRK46,Integration (mock broker),test_broker_live_paths.py,TestLiveOrders,test_BRK46_positions_shape_variants,positions shape variants
+BRK50,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK50_long_picks_ce_second_expiry_nearest_strike,long picks ce second expiry nearest strike
+BRK51,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK51_short_picks_pe,short picks pe
+BRK52,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK52_tie_prefers_lower_strike,tie prefers lower strike
+BRK53,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK53_filters_expired_future_and_other_index,filters expired future and other index
+BRK54,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK54_missing_csv_file,missing csv file
+BRK55,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK55_missing_required_columns,missing required columns
+BRK56,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK56_no_active_contracts,no active contracts
+BRK57,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK57_single_expiry_falls_back_to_first,single expiry falls back to first
+BRK58,Integration (mock broker),test_broker_live_paths.py,TestAtmContract,test_BRK58_missing_lot_size_contracts_skipped,missing lot size contracts skipped
+BRK60,Integration (mock broker),test_broker_live_paths.py,TestOptionChain,test_BRK60_nearest_expiry_cached_for_the_day,nearest expiry cached for the day
+BRK61,Integration (mock broker),test_broker_live_paths.py,TestOptionChain,test_BRK61_no_expiries_raises,no expiries raises
+BRK62,Integration (mock broker),test_broker_live_paths.py,TestOptionChain,test_BRK62_option_chain_cached_within_ttl,option chain cached within ttl
+BRK63,Integration (mock broker),test_broker_live_paths.py,TestOptionChain,test_BRK63_option_chain_cache_bypass_when_ttl_zero,option chain cache bypass when ttl zero
+BRK64,Integration (mock broker),test_broker_live_paths.py,TestOptionChain,test_BRK64_option_chain_api_failure_raises,option chain api failure raises
+CFG01,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG01_defaults,defaults
+CFG02,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG02_missing_credentials_raise,missing credentials raise
+CFG02,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG02_missing_credentials_raise,missing credentials raise
+CFG03,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG03_blank_credentials_raise,blank credentials raise
+CFG04,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG04_non_positive_max_loss_rejected,non positive max loss rejected
+CFG04,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG04_non_positive_max_loss_rejected,non positive max loss rejected
+CFG04,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG04_non_positive_max_loss_rejected,non positive max loss rejected
+CFG04,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG04_non_positive_max_loss_rejected,non positive max loss rejected
+CFG05,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG05_lots_and_poll_clamped,lots and poll clamped
+CFG06,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG06_non_numeric_value_raises,non numeric value raises
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG07,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG07_env_bool,env bool
+CFG08,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG08_env_bool_default_when_unset,env bool default when unset
+CFG09,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG09_parse_hhmm,parse hhmm
+CFG10,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG10_relative_paths_resolve_to_project,relative paths resolve to project
+CFG11,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG11_negative_limits_clamped_to_zero,negative limits clamped to zero
+CFG12,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG12_env_file_parser,env file parser
+CFG13,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG13_env_file_does_not_override_real_env,env file does not override real env
+CFG14,Unit/Integration,test_config_livepnl.py,TestConfig,test_CFG14_missing_env_file_is_noop,missing env file is noop
+STM01,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM01_new_day_resets_state,new day resets state
+STM02,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM02_same_day_reload_keeps_state,same day reload keeps state
+STM03,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM03_open_position_round_trip,open position round trip
+STM04,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM04_corrupt_state_and_no_backup_starts_fresh,corrupt state and no backup starts fresh
+STM05,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM05_paper_allows_second_trade_but_not_after_max_loss,paper allows second trade but not after max loss
+STM06,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM06_paper_non_loss_halt_does_not_block,paper non loss halt does not block
+STM07,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM07_live_one_trade_per_day,live one trade per day
+STM08,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM08_live_any_halt_blocks,live any halt blocks
+STM09,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM09_open_position_blocks_new_trade,open position blocks new trade
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+STM10,Unit/Integration,test_config_livepnl.py,TestStateRules,test_STM10_daily_loss_breaker,daily loss breaker
+COST01,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST01_long_profit_net_less_than_gross,long profit net less than gross
+COST02,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST02_short_sign,short sign
+COST03,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST03_charges_disabled,charges disabled
+COST04,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST04_loss_makes_net_worse_than_gross,loss makes net worse than gross
+COST05,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST05_zero_quantity_only_brokerage,zero quantity only brokerage
+COST06,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST06_stt_only_on_sell_side,stt only on sell side
+COST07,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST07_negative_inputs_clamped,negative inputs clamped
+COST08,Unit/Integration,test_config_livepnl.py,TestCosts,test_COST08_paper_fill_slippage,paper fill slippage
+EVT01,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT01_known_and_unknown_day,known and unknown day
+EVT02,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT02_datetime_style_keys_and_values,datetime style keys and values
+EVT03,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT03_bad_file_is_ignored,bad file is ignored
+EVT03,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT03_bad_file_is_ignored,bad file is ignored
+EVT03,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT03_bad_file_is_ignored,bad file is ignored
+EVT04,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT04_missing_or_none_path,missing or none path
+EVT05,Unit/Integration,test_config_livepnl.py,TestEvents,test_EVT05_shipped_calendar_is_valid,shipped calendar is valid
+LP01,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP01_fetch_ltp_retries_then_succeeds,fetch ltp retries then succeeds
+LP02,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP02_fetch_ltp_gives_up_returns_zero,fetch ltp gives up returns zero
+LP03,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP03_no_state_file,no state file
+LP04,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP04_no_open_position_prints_summary,no open position prints summary
+LP05,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP05_long_unrealized_pnl,long unrealized pnl
+LP06,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP06_short_unrealized_pnl,short unrealized pnl
+LP07,Unit/Integration,test_config_livepnl.py,TestLivePnl,test_LP07_ltp_unavailable_message,ltp unavailable message
+E2E01,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E01_weekend_exits_without_connecting,weekend exits without connecting
+E2E02,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E02_full_winning_trade_entry_to_exit,full winning trade entry to exit
+E2E03,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E03_losing_trade_records_negative_net_and_charges,losing trade records negative net and charges
+E2E04,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E04_position_entry_fields_persisted,position entry fields persisted
+E2E05,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E05_open_position_fields_in_state_while_open,open position fields in state while open
+E2E06,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E06_lots_multiply_quantity,lots multiply quantity
+E2E07,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E07_waits_for_trading_start,waits for trading start
+E2E08,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E08_wednesday_uses_bollinger_engine,wednesday uses bollinger engine
+E2E09,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E09_orb_sched_mode_runs_orb_and_skips_wednesday,orb sched mode runs orb and skips wednesday
+E2E10,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E10_rr_armed_update_is_persisted,rr armed update is persisted
+E2E11,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E11_second_trade_allowed_in_paper_mode,second trade allowed in paper mode
+E2E12,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDayLifecycle,test_E2E12_live_mode_blocks_second_trade,live mode blocks second trade
+E2E20,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E20_eod_squareoff_closes_open_position_at_1515,eod squareoff closes open position at 1515
+E2E21,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E21_restart_recovers_open_position_and_exits_on_signal,restart recovers open position and exits on signal
+E2E22,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E22_restart_restores_engine_state,restart restores engine state
+E2E23,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E23_other_day_state_is_discarded,other day state is discarded
+E2E24,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E24_shutdown_signal_flattens_open_position,shutdown signal flattens open position
+E2E25,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E25_stop_flag_file_stops_loop,stop flag file stops loop
+E2E26,End-to-end (simulated trading day),test_e2e_main_loop.py,TestSquareOffRestartShutdown,test_E2E26_clean_day_without_trades_still_sends_summary,clean day without trades still sends summary
+E2E30,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E30_strategy_max_loss_flattens_and_halts,strategy max loss flattens and halts
+E2E31,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E31_max_loss_not_triggered_just_inside_limit,max loss not triggered just inside limit
+E2E32,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E32_daily_total_loss_breaker_flattens_open_position,daily total loss breaker flattens open position
+E2E33,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E33_total_loss_includes_realized_pnl,total loss includes realized pnl
+E2E34,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E34_breaker_disabled_when_limit_zero,breaker disabled when limit zero
+E2E35,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E35_realized_loss_halt_must_not_spin,realized loss halt must not spin
+E2E35b,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E35b_default_limits_max_loss_exit_must_not_spin,default limits max loss exit must not spin
+E2E36,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E36_after_halt_no_new_entries_paper,after halt no new entries paper
+E2E37,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E37_ltp_outage_skips_mtm_and_alerts_after_5_min,ltp outage skips mtm and alerts after 5 min
+E2E38,End-to-end (simulated trading day),test_e2e_main_loop.py,TestRiskKillSwitches,test_E2E38_strategy_specific_loss_caps,strategy specific loss caps
+E2E40,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E40_no_trade_window_blocks_entries_until_1300,no trade window blocks entries until 1300
+E2E41,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E41_late_entry_cutoff_blocks_entries,late entry cutoff blocks entries
+E2E42,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E42_event_day_blocks_fresh_entries_and_alerts,event day blocks fresh entries and alerts
+E2E43,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E43_event_day_does_not_block_exit_of_open_position,event day does not block exit of open position
+E2E44,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E44_event_skip_can_be_disabled,event skip can be disabled
+E2E45,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E45_wide_bid_ask_spread_skips_entry,wide bid ask spread skips entry
+E2E46,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E46_missing_quote_does_not_block_entry,missing quote does not block entry
+E2E47,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E47_spread_guard_disabled_with_zero,spread guard disabled with zero
+E2E48,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E48_paper_pf_filter_blocks_when_daily_data_unavailable,paper pf filter blocks when daily data unavailable
+E2E49,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E49_paper_pf_filter_tightens_cutoff_to_0945,paper pf filter tightens cutoff to 0945
+E2E50,End-to-end (simulated trading day),test_e2e_main_loop.py,TestEntryFilters,test_E2E50_oi_filter_blocks_entry_when_chain_fetch_fails,oi filter blocks entry when chain fetch fails
+E2E60,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E60_stale_market_data_never_evaluates_strategy,stale market data never evaluates strategy
+E2E61,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E61_ohlc_api_outage_is_survived,ohlc api outage is survived
+E2E62,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E62_ohlc_recovers_after_outage,ohlc recovers after outage
+E2E63,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E63_open_position_exit_works_with_stale_data_blocked_but_eod_still_exits,open position exit works with stale data blocked but eod still exits
+E2E64,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E64_max_loss_check_runs_even_when_ohlc_api_is_down,max loss check runs even when ohlc api is down
+E2E65,End-to-end (simulated trading day),test_e2e_main_loop.py,TestDataQuality,test_E2E65_forming_bar_is_never_passed_to_strategy,forming bar is never passed to strategy
+E2E70,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E70_entry_rejected_leaves_no_position_and_alerts,entry rejected leaves no position and alerts
+E2E71,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E71_entry_retries_next_loop_after_failure,entry retries next loop after failure
+E2E72,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E72_unknown_entry_resolved_filled_records_position,unknown entry resolved filled records position
+E2E73,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E73_unknown_entry_resolved_failed_no_position,unknown entry resolved failed no position
+E2E74,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E74_unconfirmed_entry_forever_halts_bot_with_error,unconfirmed entry forever halts bot with error
+E2E75,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E75_exit_retried_after_transient_failure,exit retried after transient failure
+E2E76,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E76_exit_keeps_failing_position_stays_recorded,exit keeps failing position stays recorded
+E2E77,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E77_unknown_exit_resolved_filled,unknown exit resolved filled
+E2E78,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E78_unknown_exit_never_confirmed_raises_and_keeps_position,unknown exit never confirmed raises and keeps position
+E2E79,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E79_contract_resolution_failure_is_survived,contract resolution failure is survived
+E2E80,End-to-end (simulated trading day),test_e2e_main_loop.py,TestOrderFailures,test_E2E80_startup_session_validation_failure_alerts_and_raises,startup session validation failure alerts and raises
+E2E90,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E90_protective_sl_placed_at_fill_minus_maxloss_per_qty,protective sl placed at fill minus maxloss per qty
+E2E91,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E91_sl_cancelled_before_market_exit,sl cancelled before market exit
+E2E92,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E92_sl_already_filled_booked_as_broker_sl_no_extra_sell,sl already filled booked as broker sl no extra sell
+E2E93,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E93_sl_pending_never_sends_second_sell,sl pending never sends second sell
+E2E94,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E94_sl_place_failure_alerts_and_trade_continues,sl place failure alerts and trade continues
+E2E95,End-to-end (simulated trading day),test_e2e_main_loop.py,TestLiveProtectiveSL,test_E2E95_paper_mode_never_places_broker_sl,paper mode never places broker sl
+E2E100,End-to-end (simulated trading day),test_e2e_main_loop.py,TestPnlSemantics,test_E2E100_short_signal_pnl_matches_bought_put_economics,short signal pnl matches bought put economics
+E2E101,End-to-end (simulated trading day),test_e2e_main_loop.py,TestPnlSemantics,test_E2E101_max_loss_fires_for_losing_short_signal_position,max loss fires for losing short signal position
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH01,Unit,test_main_helpers.py,TestSchedule,test_MH01_active_strategy,active strategy
+MH10,Unit,test_main_helpers.py,TestBars,test_MH10_drop_forming_bar_keeps_only_closed,drop forming bar keeps only closed
+MH11,Unit,test_main_helpers.py,TestBars,test_MH11_drop_forming_bar_at_minute_boundary,drop forming bar at minute boundary
+MH12,Unit,test_main_helpers.py,TestBars,test_MH12_drop_forming_bar_empty_and_none,drop forming bar empty and none
+MH13,Unit,test_main_helpers.py,TestBars,test_MH13_data_age,data age
+MH14,Unit,test_main_helpers.py,TestBars,test_MH14_data_age_empty_is_infinite,data age empty is infinite
+MH15,Unit,test_main_helpers.py,TestBars,test_MH15_stale_threshold_constant,stale threshold constant
+MH16,Unit,test_main_helpers.py,TestBars,test_MH16_contract_from_pos,contract from pos
+MH20,Unit,test_main_helpers.py,TestJournal,test_MH20_creates_file_with_header_and_appends,creates file with header and appends
+MH21,Unit,test_main_helpers.py,TestJournal,test_MH21_unknown_keys_ignored_missing_keys_blank,unknown keys ignored missing keys blank
+MH22,Unit,test_main_helpers.py,TestJournal,test_MH22_old_header_is_migrated_without_losing_rows,old header is migrated without losing rows
+MH23,Unit,test_main_helpers.py,TestJournal,test_MH23_unwritable_journal_never_raises,unwritable journal never raises
+MH24,Unit,test_main_helpers.py,TestJournal,test_MH24_totals_for_date,totals for date
+MH25,Unit,test_main_helpers.py,TestJournal,test_MH25_totals_missing_file_and_bad_numbers,totals missing file and bad numbers
+MH26,Unit,test_main_helpers.py,TestJournal,test_MH26_gross_falls_back_to_pnl_for_legacy_rows,gross falls back to pnl for legacy rows
+MH30,Unit,test_main_helpers.py,TestInstanceLock,test_MH30_acquire_writes_pid_and_release_cleans_up,acquire writes pid and release cleans up
+MH31,Unit,test_main_helpers.py,TestInstanceLock,test_MH31_stale_pid_file_is_replaced,stale pid file is replaced
+MH32,Unit,test_main_helpers.py,TestInstanceLock,test_MH32_live_foreign_pid_blocks_second_instance,live foreign pid blocks second instance
+MH33,Unit,test_main_helpers.py,TestInstanceLock,test_MH33_garbage_pid_file_treated_as_stale,garbage pid file treated as stale
+MH34,Unit,test_main_helpers.py,TestInstanceLock,test_MH34_os_level_lock_blocks_second_holder,os level lock blocks second holder
+MH35,Unit,test_main_helpers.py,TestInstanceLock,test_MH35_pid_alive_negative_cases,pid alive negative cases
+MH35,Unit,test_main_helpers.py,TestInstanceLock,test_MH35_pid_alive_negative_cases,pid alive negative cases
+MH35,Unit,test_main_helpers.py,TestInstanceLock,test_MH35_pid_alive_negative_cases,pid alive negative cases
+MH36,Unit,test_main_helpers.py,TestInstanceLock,test_MH36_own_pid_is_alive,own pid is alive
+MH40,Unit,test_main_helpers.py,TestSignalAndFlags,test_MH40_signal_handler_sets_stop_flag,signal handler sets stop flag
+MH41,Unit,test_main_helpers.py,TestSignalAndFlags,test_MH41_stop_flag_file_requests_stop,stop flag file requests stop
+ST01,Unit,test_strategies_renko.py,TestResample,test_ST01_empty_returns_empty_with_columns,empty returns empty with columns
+ST02,Unit,test_strategies_renko.py,TestResample,test_ST02_complete_bucket_ohlc_correct,complete bucket ohlc correct
+ST03,Unit,test_strategies_renko.py,TestResample,test_ST03_incomplete_bucket_dropped,incomplete bucket dropped
+ST04,Unit,test_strategies_renko.py,TestResample,test_ST04_duplicates_and_unsorted_handled,duplicates and unsorted handled
+ST05,Unit,test_strategies_renko.py,TestResample,test_ST05_bad_timestamps_dropped,bad timestamps dropped
+ST06,Unit,test_strategies_renko.py,TestResample,test_ST06_gap_in_bucket_dropped,gap in bucket dropped
+BB01,Unit,test_strategies_renko.py,TestBollinger,test_BB01_too_few_candles_hold,too few candles hold
+BB02,Unit,test_strategies_renko.py,TestBollinger,test_BB02_flat_market_no_signal,flat market no signal
+BB03,Unit,test_strategies_renko.py,TestBollinger,test_BB03_long_setup_enters_with_stop_and_mid_target,long setup enters with stop and mid target
+BB04,Unit,test_strategies_renko.py,TestBollinger,test_BB04_short_setup_enters_short,short setup enters short
+BB05,Unit,test_strategies_renko.py,TestBollinger,test_BB05_no_reentry_on_same_bar_after_entry,no reentry on same bar after entry
+BB06,Unit,test_strategies_renko.py,TestBollinger,test_BB06_exit_skipped_on_entry_bar,exit skipped on entry bar
+BB07,Unit,test_strategies_renko.py,TestBollinger,test_BB07_long_target_and_stop_exit_on_later_bar,long target and stop exit on later bar
+BB08,Unit,test_strategies_renko.py,TestBollinger,test_BB08_stop_has_priority_over_target_same_bar,stop has priority over target same bar
+BB09,Unit,test_strategies_renko.py,TestBollinger,test_BB09_short_exit_reasons,short exit reasons
+BB10,Unit,test_strategies_renko.py,TestBollinger,test_BB10_no_new_entry_on_exit_bar,no new entry on exit bar
+ORB01,Unit,test_strategies_renko.py,TestORB,test_ORB01_none_or_empty_hold,none or empty hold
+ORB02,Unit,test_strategies_renko.py,TestORB,test_ORB02_still_inside_opening_range_hold,still inside opening range hold
+ORB03,Unit,test_strategies_renko.py,TestORB,test_ORB03_too_few_range_bars_hold,too few range bars hold
+ORB04,Unit,test_strategies_renko.py,TestORB,test_ORB04_breakout_long_stop_and_rr_target,breakout long stop and rr target
+ORB05,Unit,test_strategies_renko.py,TestORB,test_ORB05_breakdown_short,breakdown short
+ORB06,Unit,test_strategies_renko.py,TestORB,test_ORB06_inside_range_after_window_hold,inside range after window hold
+ORB07,Unit,test_strategies_renko.py,TestORB,test_ORB07_flat_range_hold,flat range hold
+ORB08,Unit,test_strategies_renko.py,TestORB,test_ORB08_entry_bar_not_exited_and_not_reentered,entry bar not exited and not reentered
+ORB09,Unit,test_strategies_renko.py,TestORB,test_ORB09_exit_reasons,exit reasons
+ORB09,Unit,test_strategies_renko.py,TestORB,test_ORB09_exit_reasons,exit reasons
+ORB09,Unit,test_strategies_renko.py,TestORB,test_ORB09_exit_reasons,exit reasons
+ORB09,Unit,test_strategies_renko.py,TestORB,test_ORB09_exit_reasons,exit reasons
+ORB10,Unit,test_strategies_renko.py,TestORB,test_ORB10_open_position_between_levels_holds,open position between levels holds
+ORB11,Unit,test_strategies_renko.py,TestORB,test_ORB11_uses_latest_day_only,uses latest day only
+RK01,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK01_insufficient_data_none,insufficient data none
+RK02,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK02_invalid_box_size_none,invalid box size none
+RK03,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK03_uptrend_green_close_above_emas,uptrend green close above emas
+RK04,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK04_below_min_bricks_none,below min bricks none
+RK05,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK05_brick_limit_returns_none,brick limit returns none
+RK06,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK06_reversal_needs_rev_boxes,reversal needs rev boxes
+RK07,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK07_grid_anchor_snaps_base,grid anchor snaps base
+RK08,Unit,test_strategies_renko.py,TestRenkoBuild,test_RK08_ema_helper,ema helper
+RK10,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK10_fresh_long,fresh long
+RK11,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK11_fresh_short,fresh short
+RK12,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK12_no_signal_when_stop_not_below_close,no signal when stop not below close
+RK13,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK13_red_brick_above_emas_no_entry,red brick above emas no entry
+RK14,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK14_pullback_reentry_long_after_dip,pullback reentry long after dip
+RK15,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK15_reentry_blocked_by_opposite_previous_direction,reentry blocked by opposite previous direction
+RK16,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK16_fresh_entry_not_gated_by_previous_direction,fresh entry not gated by previous direction
+RK17,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK17_previous_direction_normalised,previous direction normalised
+RK17,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK17_previous_direction_normalised,previous direction normalised
+RK17,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK17_previous_direction_normalised,previous direction normalised
+RK17,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK17_previous_direction_normalised,previous direction normalised
+RK18,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK18_reset_helpers,reset helpers
+RK20,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK20_long_exit_stop,long exit stop
+RK21,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK21_long_exit_ema_breakdown,long exit ema breakdown
+RK22,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK22_long_rr_arm_then_red_exit,long rr arm then red exit
+RK23,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK23_long_hold_when_not_armed_and_red,long hold when not armed and red
+RK24,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK24_short_exit_paths,short exit paths
+RK25,Unit,test_strategies_renko.py,TestRenkoEntryExit,test_RK25_zero_risk_never_arms,zero risk never arms
+RK30,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK30_insufficient_bricks_hold,insufficient bricks hold
+RK31,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK31_uptrend_enters_long_with_stop_below,uptrend enters long with stop below
+RK32,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK32_open_long_exits_on_stop_with_reason,open long exits on stop with reason
+RK33,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK33_open_long_holds_when_trend_intact,open long holds when trend intact
+RK34,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK34_open_short_stop_reason,open short stop reason
+RK35,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK35_previous_direction_passthrough,previous direction passthrough
+RK36,Unit,test_strategies_renko.py,TestRenkoEngine,test_RK36_trade_decision_defaults,trade decision defaults

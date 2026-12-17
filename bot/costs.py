@@ -55,10 +55,9 @@ def net_trade_pnl(
 ) -> tuple[float, float, float]:
     """Return (gross_pnl, charges_total, net_pnl) for one round-trip options trade."""
     qty = max(0, int(quantity))
-    if str(direction).upper() == "SHORT":
-        gross = round((float(entry_px) - float(exit_px)) * qty, 2)
-    else:
-        gross = round((float(exit_px) - float(entry_px)) * qty, 2)
+    # Bot always BUYs the option (CE for LONG, PE for SHORT), so gross PnL is
+    # (exit - entry) * qty for both directions.
+    gross = round((float(exit_px) - float(entry_px)) * qty, 2)
     if not charges_enabled:
         return gross, 0.0, gross
     charges = estimate_option_charges(float(entry_px) * qty, float(exit_px) * qty, brokerage_per_order)

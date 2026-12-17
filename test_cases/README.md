@@ -2,7 +2,7 @@
 
 Maintained by: QA (senior tester perspective)
 Scope: `bot/`, `backtest_bot/`, `scripts/`, `ui`
-Baseline: 173 automated tests pass (`python -m unittest discover -s tests`).
+Baseline: 460 automated tests (pytest) + 5 documented xfail defects, ~89% line coverage of `bot/`.
 
 ## Test levels
 - **Unit**: single function/class, no I/O or mocked I/O.
@@ -28,7 +28,10 @@ Baseline: 173 automated tests pass (`python -m unittest discover -s tests`).
 ## How to run automated tests
 ```
 python -m compileall -q bot backtest_bot tests scripts
-python -m unittest discover -s tests
+pip install -r requirements-dev.txt
+python -m pytest                      # whole suite (~1 min)
+python -m pytest --cov=bot --cov-report=term-missing
+python -m pytest tests/test_e2e_main_loop.py -v   # simulated trading-day tests only
 ```
 
 ## Files in this folder
@@ -45,6 +48,8 @@ python -m unittest discover -s tests
 | 09_data_integrity_tests.md | Data/state/journal |
 | 10_ui_tests.md | UI |
 | test_matrix.csv | Traceability (req -> test id) |
+| 11_new_suite_matrix.csv | One row per new pytest case (ID, level, file, scenario) |
+| 12_known_defects_found.md | Real bugs found by the new suite (xfail tests) |
 
 ## Severity
 - S1: trading loss / wrong order / data corruption.

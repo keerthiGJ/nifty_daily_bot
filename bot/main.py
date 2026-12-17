@@ -619,10 +619,9 @@ def main() -> None:
             if opt_ltp > 0:
                 last_mtm_ok = time.monotonic()
                 mtm_skip_alerted = False
-                if str(open_pos.direction).upper() == "SHORT":
-                    unrealized_pnl = (open_pos.entry_option_price - opt_ltp) * open_pos.quantity
-                else:
-                    unrealized_pnl = (opt_ltp - open_pos.entry_option_price) * open_pos.quantity
+                # Bot always BUYs the option (CE for LONG, PE for SHORT), so PnL is
+                # (ltp - entry) * qty for both directions.
+                unrealized_pnl = (opt_ltp - open_pos.entry_option_price) * open_pos.quantity
                 if open_pos.strategy == "BollingerBands":
                     max_loss_cap = cfg.bollinger_max_loss
                 elif open_pos.strategy == "ORB":
@@ -643,7 +642,8 @@ def main() -> None:
                     send_alert("LTP unavailable", f"MTM max-loss check skipped for 5+ minutes for {open_pos.trading_symbol}.")
 
         # 3b. Account-level daily total loss circuit breaker (realized + unrealized).
-        if daily_loss_breached(state_mgr.state.realized_pnl, unrealized_pnl, cfg.daily_total_max_loss):
+        # Skip when already halted to avoid a tight spin loop (re-saving state + re-alerting).
+        if not getattr(state_mgr.state, "halted_reason", None) and daily_loss_breached(state_mgr.state.realized_pnl, unrealized_pnl, cfg.daily_total_max_loss):
             total_pnl = state_mgr.state.realized_pnl + unrealized_pnl
             log.warning("Daily total loss limit breached (total=Rs.%.2f <= -Rs.%.2f).", total_pnl, cfg.daily_total_max_loss)
             if open_pos is not None:

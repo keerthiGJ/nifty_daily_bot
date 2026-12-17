@@ -290,10 +290,7 @@ def _status() -> dict:
             security_id, entry, qty, direction = 0, 0.0, 0, "LONG"
         ltp = _cached_ltp(security_id) if security_id > 0 else 0.0
         if ltp > 0 and entry > 0:
-            if direction == "SHORT":
-                unrealized = round((entry - ltp) * qty, 2)
-            else:
-                unrealized = round((ltp - entry) * qty, 2)
+            unrealized = round((ltp - entry) * qty, 2)
             unrealized_pct = round((ltp - entry) / entry * 100.0, 2)
 
     # Aggregate realized PnL across all bot state files (Renko + ORB + ...).
@@ -328,10 +325,7 @@ def _status() -> dict:
                 sid, en, q, direction = 0, 0.0, 0, "LONG"
             bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
             if bot_ltp > 0 and en > 0:
-                if direction == "SHORT":
-                    bot_unreal = round((en - bot_ltp) * q, 2)
-                else:
-                    bot_unreal = round((bot_ltp - en) * q, 2)
+                bot_unreal = round((bot_ltp - en) * q, 2)
                 all_unrealized += bot_unreal
                 has_unrealized = True
         bots.append({

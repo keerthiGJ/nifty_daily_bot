@@ -129,7 +129,7 @@ class DhanClient:
         if ts_col is None:
             raise RuntimeError(f"Missing timestamp column in {label}: {list(df.columns)}")
         ts_num = pd.to_numeric(df[ts_col], errors="coerce")
-        if ts_num.notna().sum() >= len(df) // 2:
+        if ts_num.notna().sum() >= max(1, len(df) // 2):
             unit = "ms" if ts_num.dropna().iloc[0] > 1e11 else "s"
             ts = pd.to_datetime(ts_num, unit=unit, utc=True)
         else:
