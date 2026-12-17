@@ -138,7 +138,7 @@ class StateManager:
             if self.state.trades_completed >= 1:
                 return False, "Daily max 1 trade already completed"
         else:
-            if str(self.state.halted_reason or "").upper() in {"DAILY_MAX_LOSS", "DAILY_TOTAL_MAX_LOSS", "MAX_LOSS"}:
+            if str(self.state.halted_reason or "").upper().endswith("MAX_LOSS"):
                 return False, f"Halted: {self.state.halted_reason}"
         return True, "OK"
 
