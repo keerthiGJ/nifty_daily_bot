@@ -589,6 +589,7 @@ def main() -> None:
     oi_error = ""
     oi_error_at = 0.0
     oi_block_alerted = False
+    last_entry_fail_at = 0.0
 
     while not _stop_requested():
         now_ist = datetime.now(IST)
@@ -862,7 +863,14 @@ def main() -> None:
                 )
             else:
                 log.error("Entry order failed: %s", order_id)
-                send_alert("Entry failed", f"{strat_name} {direction}: {order_id}")
+                now_fail = time.monotonic()
+                # Rate-limit alerts and cool down to avoid hammering the API on
+                # repeated failures (e.g. insufficient margin in LIVE).
+                if now_fail - last_entry_fail_at > 60:
+                    last_entry_fail_at = now_fail
+                    send_alert("Entry failed", f"{strat_name} {direction}: {order_id}")
+                time.sleep(max(cfg.poll_seconds, 30))
+                continue
 
         time.sleep(cfg.poll_seconds)
 

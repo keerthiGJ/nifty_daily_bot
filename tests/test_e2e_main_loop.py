@@ -763,7 +763,8 @@ class TestOrderFailures:
         h.broker.exec_script["BUY"] = [(False, 0.0, "Order rejected: margin")] * 3
         h.renko([ENTER_LONG, ENTER_LONG, ENTER_LONG, HOLD])
         h.run()
-        assert h.alert_titles().count("Entry failed") == 3
+        # Alert is rate-limited to once per 60s to avoid Telegram spam.
+        assert h.alert_titles().count("Entry failed") == 1
         assert h.state()["open_position"] is None and h.trades() == []
 
     def test_E2E71_entry_retries_next_loop_after_failure(self, h):
