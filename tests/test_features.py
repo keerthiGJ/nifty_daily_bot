@@ -72,7 +72,7 @@ class ChargesTests(unittest.TestCase):
 
     def test_net_pnl_short_direction_orb_regression(self):
         # ORB SHORT PE: entry 222.60 -> exit 175.60 is a bought put losing value => loss.
-        gross, charges, net = costs.net_trade_pnl(222.6, 175.6, 65, direction="SHORT")
+        gross, charges, net = costs.net_trade_pnl(222.6, 175.6, 65)
         self.assertEqual(gross, -3055.0)
         self.assertEqual(charges, 69.78)
         self.assertEqual(net, -3124.78)

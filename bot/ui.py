@@ -285,9 +285,8 @@ def _status() -> dict:
             security_id = int(position.get("security_id", 0) or 0)
             entry = float(position.get("entry_option_price", 0) or 0)
             qty = int(position.get("quantity", 0) or 0)
-            direction = str(position.get("direction", "LONG") or "LONG").upper()
         except (TypeError, ValueError):
-            security_id, entry, qty, direction = 0, 0.0, 0, "LONG"
+            security_id, entry, qty = 0, 0.0, 0
         ltp = _cached_ltp(security_id) if security_id > 0 else 0.0
         if ltp > 0 and entry > 0:
             unrealized = round((ltp - entry) * qty, 2)
@@ -320,9 +319,8 @@ def _status() -> dict:
                 sid = int(pos.get("security_id", 0) or 0)
                 en = float(pos.get("entry_option_price", 0) or 0)
                 q = int(pos.get("quantity", 0) or 0)
-                direction = str(pos.get("direction", "LONG") or "LONG").upper()
             except (TypeError, ValueError):
-                sid, en, q, direction = 0, 0.0, 0, "LONG"
+                sid, en, q = 0, 0.0, 0
             bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
             if bot_ltp > 0 and en > 0:
                 bot_unreal = round((bot_ltp - en) * q, 2)

@@ -424,7 +424,6 @@ def main() -> None:
             pos.entry_option_price,
             exit_px,
             pos.quantity,
-            direction=pos.direction,
             charges_enabled=cfg.charges_enabled,
             brokerage_per_order=cfg.brokerage_per_order,
         )

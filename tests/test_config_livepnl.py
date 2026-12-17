@@ -221,7 +221,7 @@ class TestCosts:
         assert g == 650.0 and c > 40.0 and n == round(g - c, 2)
 
     def test_COST02_short_sign(self):
-        g, _, _ = costs.net_trade_pnl(100.0, 90.0, 65, direction="SHORT")
+        g, _, _ = costs.net_trade_pnl(100.0, 90.0, 65)
         assert g == -650.0
 
     def test_COST03_charges_disabled(self):
