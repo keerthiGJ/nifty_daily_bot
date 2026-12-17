@@ -951,7 +951,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _auth_ok(self) -> bool:
         if not DASHBOARD_TOKEN:
-            return True
+            # Fail closed: missing token means no access.
+            return False
         supplied = self._request_token()
         if hmac.compare_digest(supplied, DASHBOARD_TOKEN):
             return True

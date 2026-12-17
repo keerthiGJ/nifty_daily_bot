@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -47,6 +48,31 @@ def spread_ok(bid: float, ask: float, max_spread: float, live: bool = False) -> 
     if b <= 0 or a <= 0 or a < b:
         return not live
     return (a - b) <= cap
+
+
+def validate_fill_qty(filled: int, requested: int) -> bool:
+    """Validate broker fill quantities. Reject negatives and over-fills."""
+    try:
+        f = int(filled)
+        r = int(requested)
+    except (TypeError, ValueError):
+        return False
+    if f < 0 or r < 0:
+        return False
+    if r > 0 and f > r:
+        return False
+    return True
+
+
+def validate_price(price) -> bool:
+    """Validate a price is finite and positive."""
+    try:
+        p = float(price)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(p) or p <= 0:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -648,6 +674,10 @@ class DhanClient:
 
         filled = num("tradedQty", "traded_qty", "filledQty", "filled_qty", "executedQty", "executed_qty")
         requested = num("quantity", "qty", "orderQty", "order_qty", "totalQty")
+        # Validate broker response: reject negatives and over-fills.
+        if not validate_fill_qty(filled, requested):
+            log.warning("Invalid broker fill quantities: filled=%s requested=%s", filled, requested)
+            return 0, 0
         return filled, requested
 
     def place_protective_sl(
@@ -726,6 +756,9 @@ class DhanClient:
         and MUST NOT blindly place the same order again.
         """
         side = side.upper()
+        if quantity is None or int(quantity) <= 0:
+            return False, 0.0, "Invalid quantity"
+        quantity = int(quantity)
         ltp = ltp_hint if ltp_hint > 0 else self.get_ltp("NSE_FNO", contract.security_id)
         if not self.live_trading:
             if ltp <= 0:

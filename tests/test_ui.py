@@ -457,8 +457,11 @@ class HttpApiTests(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join(timeout=5)
 
-    def request(self, path, method="GET"):
-        req = Request(f"http://127.0.0.1:{self.port}{path}", method=method)
+    def request(self, path, method="GET", headers=None):
+        h = {"X-Dashboard-Token": "testtoken"}
+        if headers:
+            h.update(headers)
+        req = Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=h)
         try:
             with urlopen(req, timeout=5) as resp:
                 return resp.status, resp.headers.get("Content-Type", ""), resp.read()
@@ -571,15 +574,21 @@ class DashboardSecurityTests(unittest.TestCase):
         self.assertEqual(code, 200)
 
     def test_bad_origin_rejected(self):
-        with mock.patch.object(ui, "DASHBOARD_TOKEN", ""):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
             code, body = self.request("/api/start?mode=paper", method="POST",
-                                      headers={"Origin": "http://evil.example.com"})
+                                      headers={"Origin": "http://evil.example.com",
+                                               "X-Dashboard-Token": "secret123"})
         self.assertEqual(code, 403)
 
     def test_get_cannot_start(self):
         code, body = self.request("/api/start?mode=paper", method="GET")
         # GET on start endpoint is not a defined GET route -> 404/405-ish; ensure not 200
         self.assertNotEqual(code, 200)
+
+    def test_missing_token_fails_closed(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", ""):
+            code, body = self.request("/api/status")
+        self.assertEqual(code, 401)
 
     def test_status_requires_token_when_configured(self):
         with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
