@@ -1,0 +1,11 @@
+requirement,test_ids,priority
+LTP fallback for NSE_FNO/IDX_I,"UT-BRK-02,UT-BRK-03,IT-05",P1
+SHORT PnL sign direction-aware,"UT-CST-02,UT-MAIN-03,RG-03,RG-04,RG-05",P1
+ORB false daily-loss halt corrected,"FT-12,RG-07,RG-08,DI-05",P1
+Duplicate instance prevention,"UT-MAIN-04,UT-MAIN-05,UT-MAIN-06,FT-10,RG-09",P1
+UI running indicator,"IT-04,FT-07,UI-01,UI-02,RG-10",P1
+UI today vs history,"FT-08,FT-09,UI-03,UI-04,UI-05,RG-11",P1
+State/journal integrity,"DI-01..DI-10,IT-13,IT-14",P1
+Security secrets,"SEC-01..SEC-04,SEC-06",P1
+Performance,"PF-01..PF-08",P3
+Concurrency/locking,"CC-01..CC-08",P1
