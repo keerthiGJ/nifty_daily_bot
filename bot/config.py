@@ -72,6 +72,8 @@ class BotConfig:
     renko_anchor: str = "first_close"
     log_max_bytes: int = 5 * 1024 * 1024
     last_entry_time: dt_time = dt_time(13, 30)
+    entry_delay_minutes: int = 0
+    skip_expiry_day: bool = False
     paper_pf_filter_enabled: bool = True
     paper_prev_day_range_max_pct: float = 1.5
     paper_atr14_max_pct: float = 1.6
@@ -151,6 +153,8 @@ class BotConfig:
             renko_anchor=(os.getenv("RENKO_ANCHOR", "first_close").strip().lower() or "first_close"),
             log_max_bytes=max(0, int(os.getenv("LOG_MAX_BYTES", str(5 * 1024 * 1024)))),
             last_entry_time=_parse_hhmm(os.getenv("LAST_ENTRY_TIME", "13:30"), "13:30"),
+            entry_delay_minutes=max(0, int(os.getenv("ENTRY_DELAY_MINUTES", "0"))),
+            skip_expiry_day=_env_bool("SKIP_EXPIRY_DAY", False),
             paper_pf_filter_enabled=_env_bool("PAPER_PF_FILTER_ENABLED", True),
             paper_prev_day_range_max_pct=max(0.0, float(os.getenv("PAPER_PREV_DAY_RANGE_MAX_PCT", "1.5"))),
             paper_atr14_max_pct=max(0.0, float(os.getenv("PAPER_ATR14_MAX_PCT", "1.6"))),

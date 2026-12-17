@@ -573,6 +573,12 @@ def main() -> None:
             log.warning("Event day (%s): fresh entries disabled today.", event_today)
             send_alert("Event day skip", f"{today_str}: fresh entries disabled ({event_today}).")
 
+    # Expiry-day guard (opt-in): weekly expiry (Thursday) gamma/pinning risk.
+    expiry_today = bool(cfg.skip_expiry_day and now_ist.weekday() == 3)
+    if expiry_today:
+        log.warning("Expiry day (Thursday): fresh entries disabled today.")
+        send_alert("Expiry day skip", f"{today_str}: fresh entries disabled (expiry day).")
+
     entry_cutoff = paper_filters.effective_last_entry_time(cfg, STRATEGY_MODE)
     paper_filter = paper_filters.prepare_paper_pf_filter(client, cfg, now_ist.date())
     if paper_filter.active:
@@ -614,8 +620,12 @@ def main() -> None:
             log.info("Reached square-off time (%s). Session complete.", cfg.square_off_time.strftime("%H:%M"))
             break
 
-        # 2. Wait for market open
-        if cur_time < cfg.trading_start:
+        # 2. Wait for market open (plus optional entry delay to skip opening trap)
+        effective_start = cfg.trading_start
+        if cfg.entry_delay_minutes > 0:
+            from datetime import timedelta as _td
+            effective_start = (datetime.combine(datetime.today(), cfg.trading_start) + _td(minutes=cfg.entry_delay_minutes)).time()
+        if cur_time < effective_start:
             time.sleep(cfg.poll_seconds)
             continue
 
@@ -736,7 +746,7 @@ def main() -> None:
             continue
 
         # 9. Fresh-entry filters: event day, PAPER PF filter, midday chop window, late-entry cutoff
-        if event_today:
+        if event_today or expiry_today:
             time.sleep(cfg.poll_seconds)
             continue
         if paper_filter.active and not paper_filter.allowed:
