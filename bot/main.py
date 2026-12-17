@@ -376,24 +376,28 @@ def main() -> None:
     # Fail closed: halt the day instead of risking a duplicate entry.
     if cfg.live_trading:
         try:
-            get_pos = getattr(client, "_pos_summary", None)
-            # Prefer a whole-book fetch when the broker supports it.
-            positions = None
+            # Full broker startup reconciliation.
             dhan = getattr(client, "dhan", None)
-            if dhan is None:
-                log.info("Startup: broker has no position book API; skipping reconciliation.")
-                resp = None
-            else:
-                try:
+            fetcher = getattr(client, "get_positions", None)
+            resp = None
+            api_ok = False
+            try:
+                if callable(fetcher):
+                    resp = fetcher()
+                elif dhan is not None:
                     resp = dhan.get_positions()
-                except Exception as exc:
-                    resp = None
-                    log.warning("Startup position fetch failed: %s", exc)
-            if isinstance(resp, dict) and str(resp.get("status", "")).lower() == "success":
+            except Exception as exc:
+                resp = None
+                log.warning("Startup position fetch failed: %s", exc)
+            if not (isinstance(resp, dict) and str(resp.get("status", "")).lower() == "success"):
+                log.critical("Startup: broker position API unavailable; halting.")
+                send_alert("Broker reconciliation failed", f"{today_str}: broker position API unavailable; manual check required.")
+                state_mgr.set_halt("BROKER_RECONCILIATION_FAILED")
+            else:
                 data = resp.get("data") or []
                 if isinstance(data, dict):
                     data = data.get("data") or []
-                open_broker = []
+                broker_open = []
                 for item in (data if isinstance(data, list) else []):
                     if not isinstance(item, dict):
                         continue
@@ -402,16 +406,87 @@ def main() -> None:
                     except (TypeError, ValueError):
                         net = 0.0
                     if net != 0:
-                        open_broker.append(item)
-                if open_broker:
-                    if state_mgr.state.open_position is None:
-                        log.critical("Startup: broker has open position(s) but local state is empty; halting to avoid duplicate entry.")
-                        send_alert("Broker position unreconciled", f"{today_str}: broker position exists but local state is empty; manual check required.")
-                        state_mgr.set_halt("BROKER_POSITION_UNRECONCILED")
+                        broker_open.append(item)
+                local_pos = state_mgr.get_open_position()
+                # Multiple broker positions: halt.
+                if len(broker_open) > 1:
+                    log.critical("Startup: multiple broker positions open; halting.")
+                    send_alert("Broker reconciliation failed", f"{today_str}: multiple broker positions open; manual check required.")
+                    state_mgr.set_halt("BROKER_RECONCILIATION_FAILED")
+                elif not broker_open and local_pos is None:
+                    log.info("Startup: broker flat and local flat; reconciled.")
+                elif broker_open and local_pos is None:
+                    log.critical("Startup: broker has open position but local state empty; halting.")
+                    send_alert("Broker position unreconciled", f"{today_str}: broker position exists but local state empty; manual check required.")
+                    state_mgr.set_halt("BROKER_POSITION_UNRECONCILED")
+                elif (not broker_open) and local_pos is not None:
+                    log.critical("Startup: local open position but broker flat; halting.")
+                    send_alert("Broker position unreconciled", f"{today_str}: local position exists but broker flat; manual check required.")
+                    state_mgr.set_halt("BROKER_POSITION_UNRECONCILED")
+                else:
+                    # Both present: compare fields.
+                    b = broker_open[0]
+                    def _num(*keys):
+                        for k in keys:
+                            v = b.get(k)
+                            if v not in (None, ""):
+                                try:
+                                    return float(v)
+                                except (TypeError, ValueError):
+                                    continue
+                        return 0.0
+                    b_sym = str(b.get("tradingSymbol") or b.get("trading_symbol") or b.get("symbol") or "").strip()
+                    b_sid = str(b.get("securityId") or b.get("security_id") or "").strip()
+                    b_qty = _num("netQty", "net_qty")
+                    b_prod = str(b.get("productType") or b.get("product_type") or "").strip().upper()
+                    mismatch = None
+                    if b_sid and str(local_pos.security_id) != b_sid:
+                        mismatch = "security id"
+                    elif b_sym and local_pos.trading_symbol and b_sym != local_pos.trading_symbol:
+                        mismatch = "trading symbol"
+                    elif int(round(b_qty)) != int(local_pos.quantity):
+                        mismatch = "quantity"
+                    elif b_prod and b_prod not in ("", "INTRA", "INTRADAY") and b_prod != "INTRA":
+                        # Only flag obvious product-type mismatch; accept common intraday aliases.
+                        if b_prod not in ("MIS", "INTRA", "INTRADAY"):
+                            mismatch = "product type"
+                    if mismatch:
+                        log.critical("Startup: %s mismatch (local vs broker); halting.", mismatch)
+                        send_alert("Broker reconciliation failed", f"{today_str}: {mismatch} mismatch between local and broker; manual check required.")
+                        state_mgr.set_halt("BROKER_RECONCILIATION_FAILED")
                     else:
-                        log.info("Startup: broker position present and local state has open position; reconciled.")
+                        log.info("Startup: broker and local positions reconciled.")
+                # Pending orders check (best-effort): if broker exposes order list.
+                try:
+                    order_list_fn = None
+                    if dhan is not None:
+                        order_list_fn = getattr(dhan, "get_order_list", None) or getattr(dhan, "get_pending_orders", None)
+                    if callable(order_list_fn):
+                        orsp = order_list_fn()
+                        if isinstance(orsp, dict) and str(orsp.get("status", "")).lower() == "success":
+                            odata = orsp.get("data") or []
+                            if isinstance(odata, dict):
+                                odata = odata.get("data") or []
+                            pending = []
+                            for o in (odata if isinstance(odata, list) else []):
+                                if not isinstance(o, dict):
+                                    continue
+                                st = str(o.get("orderStatus") or o.get("order_status") or "").upper()
+                                if st in ("PENDING", "OPEN", "TRANSIT"):
+                                    pending.append(o)
+                            # If local has no open position but pending entry orders exist -> halt.
+                            if local_pos is None and pending:
+                                log.critical("Startup: pending orders exist but no local position; halting.")
+                                send_alert("Broker reconciliation failed", f"{today_str}: pending broker orders with no local position; manual check required.")
+                                state_mgr.set_halt("BROKER_RECONCILIATION_FAILED")
+                except Exception as exc:
+                    log.warning("Startup pending-order reconciliation skipped: %s", exc)
         except Exception as exc:
             log.warning("Startup position reconciliation failed: %s", exc)
+            try:
+                state_mgr.set_halt("BROKER_RECONCILIATION_FAILED")
+            except Exception:
+                pass
 
     renko_engine = RenkoEngine(
         box_size=cfg.renko_box_size,
@@ -995,6 +1070,7 @@ def main() -> None:
                 order_id = oid
             if ok:
                 sl_order_id = ""
+                emergency_flattened = False
                 if cfg.live_trading and cfg.broker_sl_enabled and fill_px > 0 and qty > 0:
                     if strat_name == "BollingerBands":
                         max_loss_cap = cfg.bollinger_max_loss
@@ -1009,13 +1085,133 @@ def main() -> None:
                             log.info("Protective SL placed | order=%s trigger=%.2f", sl_order_id, sl_trigger)
                         else:
                             sl_order_id = ""
-                            log.error("Protective SL order failed; continuing without broker SL.")
+                            log.error("Protective SL order failed; emergency flattening position.")
                             send_alert("Protective SL failed", f"{contract.trading_symbol} broker SL not placed (trigger {sl_trigger:.2f}).")
                             if cfg.live_trading:
                                 try:
                                     state_mgr.set_halt("BROKER_SL_FAILED")
                                 except Exception:
                                     pass
+                                # Emergency auto-flatten: never leave an unprotected position.
+                                try:
+                                    emrg_pos = OpenPosition(
+                                        strategy=strat_name,
+                                        direction=direction,
+                                        option_type=contract.option_type,
+                                        trading_symbol=contract.trading_symbol,
+                                        security_id=contract.security_id,
+                                        strike=contract.strike,
+                                        expiry=contract.expiry.strftime("%Y-%m-%d"),
+                                        lots=lots,
+                                        lot_size=contract.lot_size,
+                                        quantity=qty,
+                                        entry_option_price=fill_px,
+                                        entry_underlying=decision.entry_underlying,
+                                        stop_underlying=decision.stop_underlying,
+                                        target_underlying=decision.target_underlying,
+                                        entry_time=now_ist.strftime("%H:%M:%S"),
+                                        order_id=order_id,
+                                        sl_order_id="",
+                                    )
+                                except Exception:
+                                    emrg_pos = None
+                                confirmed_flat = False
+                                for _attempt in range(3):
+                                    # Determine actual open quantity from broker (preferred).
+                                    remaining = 0
+                                    api_ok = False
+                                    pos_summary = None
+                                    try:
+                                        fetcher = getattr(client, "get_positions", None)
+                                        if callable(fetcher):
+                                            resp = fetcher()
+                                        else:
+                                            dhan = getattr(client, "dhan", None)
+                                            resp = dhan.get_positions() if dhan is not None else None
+                                        if isinstance(resp, dict) and str(resp.get("status", "")).lower() == "success":
+                                            data = resp.get("data") or []
+                                            if isinstance(data, dict):
+                                                data = data.get("data") or []
+                                            for item in (data if isinstance(data, list) else []):
+                                                if not isinstance(item, dict):
+                                                    continue
+                                                sid = str(item.get("securityId") or item.get("security_id") or "")
+                                                if sid != str(int(contract.security_id)):
+                                                    continue
+                                                try:
+                                                    net = float(item.get("netQty") or item.get("net_qty") or 0)
+                                                except (TypeError, ValueError):
+                                                    net = 0.0
+                                                def _n(*ks):
+                                                    for k in ks:
+                                                        v = item.get(k)
+                                                        if v not in (None, ""):
+                                                            try:
+                                                                return float(v)
+                                                            except (TypeError, ValueError):
+                                                                continue
+                                                    return 0.0
+                                                pos_summary = {"net": net, "buy_qty": _n("buyQty", "buy_qty"), "sell_qty": _n("sellQty", "sell_qty")}
+                                                api_ok = True
+                                                break
+                                            if pos_summary is None:
+                                                pos_summary = {"net": 0.0}
+                                                api_ok = True
+                                    except Exception as exc:
+                                        log.warning("Emergency flatten: broker position fetch failed: %s", exc)
+                                        api_ok = False
+                                    if api_ok and pos_summary is not None:
+                                        remaining = int(round(pos_summary.get("net", 0.0)))
+                                        if remaining < 0:
+                                            remaining = 0
+                                        # Broker may lag right after a fill: if it shows no
+                                        # activity for this contract yet, fall back to local qty once.
+                                        if remaining <= 0 and _attempt == 0 and emrg_pos is not None:
+                                            if pos_summary.get("buy_qty", 0.0) == 0.0 and pos_summary.get("sell_qty", 0.0) == 0.0:
+                                                remaining = int(emrg_pos.quantity)
+                                    else:
+                                        # Broker unavailable: fall back to local qty once.
+                                        if _attempt == 0 and emrg_pos is not None:
+                                            remaining = int(emrg_pos.quantity)
+                                    if remaining <= 0:
+                                        # Already flat (or unknown with no fallback): stop retrying.
+                                        confirmed_flat = (remaining == 0 and api_ok)
+                                        break
+                                    ok2, fill_px2, oid2 = client.execute_market_order(
+                                        contract, side="SELL", quantity=remaining,
+                                        tag="EMRG_FLAT", slippage_points=cfg.paper_slippage_points,
+                                    )
+                                    if ok2:
+                                        if emrg_pos is not None:
+                                            try:
+                                                finalize_exit(emrg_pos, "BROKER_SL_FAILED", fill_px2, oid2, True)
+                                            except Exception as exc:
+                                                log.warning("Emergency flatten journal failed: %s", exc)
+                                        confirmed_flat = True
+                                        break
+                                    # Unconfirmed: reconcile this exact order.
+                                    if isinstance(oid2, str) and oid2.startswith("ORDER_UNKNOWN|"):
+                                        oid = oid2.split("|", 2)[1] if oid2.count("|") >= 2 else ""
+                                        try:
+                                            res, rpx, _ = client.resolve_order(contract, "SELL", remaining, oid, allow_cancel=False)
+                                            if res == "FILLED":
+                                                if emrg_pos is not None:
+                                                    try:
+                                                        finalize_exit(emrg_pos, "BROKER_SL_FAILED", rpx if rpx > 0 else fill_px2, oid, True)
+                                                    except Exception as exc:
+                                                        log.warning("Emergency flatten journal failed: %s", exc)
+                                                confirmed_flat = True
+                                                break
+                                        except Exception as exc:
+                                            log.warning("Emergency flatten reconcile failed: %s", exc)
+                                    time.sleep(1.0)
+                                if not confirmed_flat:
+                                    send_alert("Emergency flatten failed", f"{contract.trading_symbol}: position may still be open. Manual intervention required.")
+                                    log.critical("Emergency flatten could not confirm flat position for %s.", contract.trading_symbol)
+                                emergency_flattened = True
+                if emergency_flattened:
+                    time.sleep(cfg.poll_seconds)
+                    continue
                 new_pos = OpenPosition(
                     strategy=strat_name,
                     direction=direction,
