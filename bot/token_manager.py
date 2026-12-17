@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import socket
 import struct
 import time
 import urllib.error
@@ -43,18 +44,26 @@ def renew_access_token(client_id: str, pin: str, totp_secret: str, timeout: floa
         headers={"Accept": "application/json"},
         method="POST",
     )
+    # Force IPv4: some Windows/Python builds hang on IPv6 resolution.
+    _orig_getaddrinfo = socket.getaddrinfo
+    def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        return [r for r in _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags) if r[0] == socket.AF_INET]
+    socket.getaddrinfo = _ipv4_getaddrinfo
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-        except Exception:
-            pass
-        raise RuntimeError(f"Dhan token renew HTTP {exc.code}: {detail}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Dhan token renew failed: {exc}") from exc
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            raise RuntimeError(f"Dhan token renew HTTP {exc.code}: {detail}") from exc
+        except Exception as exc:
+            raise RuntimeError(f"Dhan token renew failed: {exc}") from exc
+    finally:
+        socket.getaddrinfo = _orig_getaddrinfo
     try:
         data = json.loads(body)
     except Exception as exc:
