@@ -26,6 +26,7 @@ IST = ZoneInfo("Asia/Kolkata")
 STRATEGY_MODE = os.getenv("STRATEGY_MODE", "RENKO_BB").strip().upper()
 
 _cfg_log = BotConfig.from_env()
+_cfg_log.log_file.parent.mkdir(parents=True, exist_ok=True)
 rotate_log(_cfg_log.log_file, _cfg_log.log_max_bytes)
 logging.basicConfig(
     level=logging.INFO,

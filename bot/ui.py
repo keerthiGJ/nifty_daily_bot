@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date as _date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -31,7 +31,7 @@ def _resolve_path(env_key: str, default: str) -> Path:
 import re as _re
 
 STATE_PATH = _resolve_path("STATE_FILE", "bot_state.json")
-LOG_PATH = _resolve_path("LOG_FILE", "bot.log")
+LOG_PATH = _resolve_path("LOG_FILE", f"logs/bot_{_date.today().isoformat()}.log")
 _STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", STATE_PATH.stem or "bot_state")
 LOCK_PATH = BASE_DIR / f"bot_{_STATE_TAG}.lock"
 STOP_FLAG = BASE_DIR / f"stop_{_STATE_TAG}.flag"

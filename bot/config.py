@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import time as dt_time
+from datetime import date as _date, time as dt_time
 from pathlib import Path
 
 
@@ -103,7 +103,8 @@ class BotConfig:
         event_path = Path(event_raw) if Path(event_raw).is_absolute() else (base_dir / event_raw)
         state_file_raw = os.getenv("STATE_FILE", "bot_state.json").strip() or "bot_state.json"
         state_file_path = Path(state_file_raw) if Path(state_file_raw).is_absolute() else (base_dir / state_file_raw)
-        log_file_raw = os.getenv("LOG_FILE", "bot.log").strip() or "bot.log"
+        _default_log = f"logs/bot_{_date.today().isoformat()}.log"
+        log_file_raw = os.getenv("LOG_FILE", _default_log).strip() or _default_log
         log_file_path = Path(log_file_raw) if Path(log_file_raw).is_absolute() else (base_dir / log_file_raw)
 
         renko_lots = max(1, int(os.getenv("RENKO_LOTS", "1")))

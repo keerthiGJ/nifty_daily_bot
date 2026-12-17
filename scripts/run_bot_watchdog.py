@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bot.log_utils import rotate_log  # noqa: E402
+from datetime import date as _date
 from bot.notifier import send_alert  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -78,7 +79,9 @@ def _lock_holder_pid() -> int:
 
 
 def _start_bot() -> subprocess.Popen:
-    log_handle = (ROOT / "bot.log").open("a", encoding="utf-8")
+    _log_dir = ROOT / "logs"
+    _log_dir.mkdir(parents=True, exist_ok=True)
+    log_handle = (_log_dir / f"bot_{_date.today().isoformat()}.log").open("a", encoding="utf-8")
     try:
         return subprocess.Popen(
             [sys.executable, "-m", "bot.main"],
