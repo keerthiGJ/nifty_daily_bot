@@ -186,6 +186,56 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["unrealized_pnl"], 195.0)
         self.assertAlmostEqual(status["unrealized_pct"], 0.95, places=2)
 
+    def test_zero_unrealized_edge_case(self):
+        # When LTP equals entry price, unrealized must be 0.0 (not None).
+        self.state_path.write_text(
+            json.dumps({"open_position": {"security_id": 123, "entry_option_price": 100, "quantity": 65, "direction": "LONG"}}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=100.0):
+            status = ui._status()
+        self.assertEqual(status["ltp"], 100.0)
+        self.assertEqual(status["unrealized_pnl"], 0.0)
+        self.assertEqual(status["all_unrealized_pnl"], 0.0)
+        self.assertIsNotNone(status["all_unrealized_pnl"])
+        self.assertEqual(status["bots"][0]["unrealized_pnl"], 0.0)
+
+    def test_fallback_position_from_other_bot(self):
+        # Primary state has no position; ORB state has one -> surfaced in card.
+        orb_path = Path(self.tmp.name) / "bot_state_orb.json"
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 2, "realized_pnl": 100.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        orb_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 50.0,
+                        "open_position": {"security_id": 123, "entry_option_price": 100, "quantity": 65, "direction": "LONG",
+                                          "trading_symbol": "ORB-CE"}}),
+            encoding="utf-8",
+        )
+
+        def fake_ltp(sid):
+            return 110.0 if sid == 123 else 0.0
+
+        with mock.patch.object(ui, "_cached_ltp", side_effect=fake_ltp):
+            status = ui._status()
+        self.assertIsNotNone(status["position"])
+        self.assertEqual(status["position"]["trading_symbol"], "ORB-CE")
+        self.assertEqual(status["ltp"], 110.0)
+        self.assertEqual(status["unrealized_pnl"], 650.0)
+        self.assertEqual(status["all_unrealized_pnl"], 650.0)
+
+    def test_no_positions_all_unrealized_none(self):
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+            status = ui._status()
+        self.assertIsNone(status["unrealized_pnl"])
+        self.assertIsNone(status["all_unrealized_pnl"])
+        self.assertIsNone(status["position"])
+
     def test_multi_bot_pnl_aggregation(self):
         # Second bot state file in the same dir should be aggregated.
         orb_path = Path(self.tmp.name) / "bot_state_orb.json"
