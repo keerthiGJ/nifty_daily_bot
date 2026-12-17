@@ -36,9 +36,18 @@ def estimate_option_charges(
     }
 
 
-def paper_fill_price(ltp: float, side: str, slippage_points: float = 0.0) -> float:
-    """Apply adverse slippage to a PAPER fill. BUY pays more, SELL gets less."""
-    points = max(0.0, float(slippage_points or 0.0))
+def paper_fill_price(
+    ltp: float,
+    side: str,
+    slippage_points: float = 0.0,
+    spread_points: float = 0.0,
+    volatility_multiplier: float = 1.0,
+) -> float:
+    """Apply adverse slippage to a PAPER fill. BUY pays more, SELL gets less.
+
+    Total adverse points = slippage_points + spread_points * volatility_multiplier.
+    """
+    points = max(0.0, float(slippage_points or 0.0)) + max(0.0, float(spread_points or 0.0)) * max(0.0, float(volatility_multiplier or 1.0))
     if side.upper() == "BUY":
         return round(float(ltp) + points, 2)
     return round(max(0.05, float(ltp) - points), 2)

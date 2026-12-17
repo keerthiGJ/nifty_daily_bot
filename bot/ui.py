@@ -777,7 +777,8 @@ function renderLog(){
 
 async function refresh(){
   try {
-    const r = await fetch('/api/status');
+    const token = sessionStorage.getItem('dash_token') || '';
+  const r = await fetch('/api/status', {headers: token ? {'X-Dashboard-Token': token} : {}});
     const d = await r.json();
     document.getElementById('clock').textContent = d.now + ' IST (' + d.weekday + ')';
     document.getElementById('mode').textContent = 'MODE ' + d.mode;
@@ -924,6 +925,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             self._send(200, HTML_PAGE.encode("utf-8"), "text/html; charset=utf-8")
         elif path == "/api/status":
+            if not self._auth_ok():
+                self._send(401, b"Unauthorized", "text/plain")
+                return
             body = json.dumps(_status()).encode("utf-8")
             self._send(200, body, "application/json")
         else:
@@ -943,12 +947,7 @@ class Handler(BaseHTTPRequestHandler):
         return origin in allowed
 
     def _request_token(self) -> str:
-        token = (self.headers.get("X-Dashboard-Token") or "").strip()
-        if token:
-            return token
-        from urllib.parse import parse_qs, urlparse
-        query = parse_qs(urlparse(self.path).query)
-        return (query.get("token") or [""])[0].strip()
+        return (self.headers.get("X-Dashboard-Token") or "").strip()
 
     def _auth_ok(self) -> bool:
         if not DASHBOARD_TOKEN:

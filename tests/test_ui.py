@@ -581,6 +581,22 @@ class DashboardSecurityTests(unittest.TestCase):
         # GET on start endpoint is not a defined GET route -> 404/405-ish; ensure not 200
         self.assertNotEqual(code, 200)
 
+    def test_status_requires_token_when_configured(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
+            code, body = self.request("/api/status")
+        self.assertEqual(code, 401)
+
+    def test_status_token_query_not_accepted(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"):
+            code, body = self.request("/api/status?token=secret123")
+        self.assertEqual(code, 401)
+
+    def test_status_valid_header_accepted(self):
+        with mock.patch.object(ui, "DASHBOARD_TOKEN", "secret123"), \
+             mock.patch.object(ui, "_status", return_value={"ok": True}):
+            code, body = self.request("/api/status", headers={"X-Dashboard-Token": "secret123"})
+        self.assertEqual(code, 200)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
