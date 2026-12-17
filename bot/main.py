@@ -333,6 +333,7 @@ def main() -> None:
         access_token=cfg.dhan_access_token,
         instrument_csv=cfg.instrument_master_csv,
         live_trading=cfg.live_trading,
+        nifty_security_id=cfg.nifty_security_id,
     )
     try:
         client.validate_session()
@@ -762,6 +763,7 @@ def main() -> None:
                         send_alert("PAPER OI filter skip", f"{today_str}: {direction} entry blocked ({oi_state.reason}).")
                     time.sleep(cfg.poll_seconds)
                     continue
+                oi_block_alerted = False
                 log.info("PAPER OI filter allowed %s | %s", direction, oi_state.reason)
             try:
                 spot = client.get_ltp(cfg.nifty_exchange_segment, cfg.nifty_security_id)

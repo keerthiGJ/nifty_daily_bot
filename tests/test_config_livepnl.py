@@ -37,10 +37,10 @@ class TestConfig:
     def test_CFG01_defaults(self, clean_env):
         c = BotConfig.from_env()
         assert c.live_trading is False
-        assert c.renko_lots == 1 and c.renko_max_loss == 5500.0
+        assert c.renko_lots == 1 and c.renko_max_loss == 3500.0
         assert c.square_off_time == dt_time(15, 15) and c.trading_start == dt_time(9, 20)
         assert c.no_trade_start == dt_time(12, 0) and c.no_trade_end == dt_time(13, 0)
-        assert c.daily_total_max_loss == 3000.0
+        assert c.daily_total_max_loss == 5000.0
 
     @pytest.mark.parametrize("missing", ["DHAN_CLIENT_CODE", "DHAN_ACCESS_TOKEN"])
     def test_CFG02_missing_credentials_raise(self, clean_env, missing):

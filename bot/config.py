@@ -67,7 +67,7 @@ class BotConfig:
     nifty_exchange_segment: str = "IDX_I"
     nifty_instrument_type: str = "INDEX"
     strike_step: int = 50
-    daily_total_max_loss: float = 3000.0
+    daily_total_max_loss: float = 5000.0
     broker_sl_enabled: bool = False
     renko_anchor: str = "first_close"
     log_max_bytes: int = 5 * 1024 * 1024

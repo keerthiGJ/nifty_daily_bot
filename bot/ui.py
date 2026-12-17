@@ -93,7 +93,13 @@ def _get_client() -> DhanClient:
     global _client
     if _client is None:
         cfg = BotConfig.from_env()
-        _client = DhanClient(cfg.dhan_client_code, cfg.dhan_access_token, cfg.instrument_master_csv, cfg.live_trading)
+        _client = DhanClient(
+            cfg.dhan_client_code,
+            cfg.dhan_access_token,
+            cfg.instrument_master_csv,
+            cfg.live_trading,
+            nifty_security_id=cfg.nifty_security_id,
+        )
     return _client
 
 
@@ -118,15 +124,23 @@ def _cached_ltp(security_id: int, max_age: float = 3.0) -> float:
     return ltp
 
 def _find_bot_process() -> psutil.Process | None:
-    # Fast path: the bot writes its PID to a lock file (bot_<state_tag>.lock).
     candidates = []
+    lock_paths = [LOCK_PATH]
     try:
-        if LOCK_PATH.is_file():
-            pid = int(LOCK_PATH.read_text(encoding="utf-8").strip() or "0")
-            if pid > 0:
-                candidates.append(pid)
-    except (ValueError, OSError):
+        for sp in _state_paths():
+            lp = _lock_path_for_state(sp)
+            if lp not in lock_paths:
+                lock_paths.append(lp)
+    except Exception:
         pass
+    for lp in lock_paths:
+        try:
+            if lp.is_file():
+                pid = int(lp.read_text(encoding="utf-8").strip() or "0")
+                if pid > 0 and pid not in candidates:
+                    candidates.append(pid)
+        except Exception:
+            pass
     # Fallback: scan all processes (works in interactive shells).
     for pid in candidates:
         try:
@@ -321,7 +335,10 @@ def _status() -> dict:
                 q = int(pos.get("quantity", 0) or 0)
             except (TypeError, ValueError):
                 sid, en, q = 0, 0.0, 0
-            bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
+            try:
+                bot_ltp = _cached_ltp(sid) if sid > 0 else 0.0
+            except Exception:
+                bot_ltp = 0.0
             if bot_ltp > 0 and en > 0:
                 bot_unreal = round((bot_ltp - en) * q, 2)
                 all_unrealized += bot_unreal
@@ -474,7 +491,21 @@ def _stop_bot() -> tuple[bool, str]:
         if proc is None:
             return False, "Bot is not running."
         # Ask the bot to stop gracefully so it can flatten any open position.
-        STOP_FLAG.write_text(datetime.now(IST).isoformat(), encoding="utf-8")
+        # Write the stop flag for every state file so multi-bot setups all see it.
+        stop_flags = [STOP_FLAG]
+        try:
+            for sp in _state_paths():
+                tag = _re.sub(r"[^A-Za-z0-9_-]", "_", sp.stem or "bot_state")
+                fp = sp.parent / f"stop_{tag}.flag"
+                if fp not in stop_flags:
+                    stop_flags.append(fp)
+        except Exception:
+            pass
+        for fp in stop_flags:
+            try:
+                fp.write_text(datetime.now(IST).isoformat(), encoding="utf-8")
+            except Exception:
+                pass
         try:
             try:
                 proc.wait(timeout=20)
@@ -497,9 +528,10 @@ def _stop_bot() -> tuple[bool, str]:
             except Exception as exc:
                 return False, f"Could not stop bot: {exc}"
         finally:
-            if STOP_FLAG.exists():
+            for fp in stop_flags:
                 try:
-                    STOP_FLAG.unlink()
+                    if fp.exists():
+                        fp.unlink()
                 except Exception:
                     pass
 

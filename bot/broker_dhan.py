@@ -56,9 +56,10 @@ class OptionContract:
 
 
 class DhanClient:
-    def __init__(self, client_code: str, access_token: str, instrument_csv: Path, live_trading: bool) -> None:
+    def __init__(self, client_code: str, access_token: str, instrument_csv: Path, live_trading: bool, nifty_security_id: int = 13) -> None:
         self.live_trading = live_trading
         self.instrument_csv = instrument_csv
+        self.nifty_security_id = int(nifty_security_id or 13)
         self._ctx = DhanContext(client_code, access_token)
         self.dhan = dhanhq(self._ctx)
         try:
@@ -153,7 +154,7 @@ class DhanClient:
         to_date = today.strftime("%Y-%m-%d")
         resp = self._call_with_retry(
             lambda: self.dhan.intraday_minute_data(
-                security_id="13",
+                security_id=str(getattr(self, "nifty_security_id", 13)),
                 exchange_segment="IDX_I",
                 instrument_type="INDEX",
                 from_date=from_date,
@@ -172,7 +173,7 @@ class DhanClient:
         to_date = today.strftime("%Y-%m-%d")
         resp = self._call_with_retry(
             lambda: self.dhan.historical_daily_data(
-                security_id="13",
+                security_id=str(getattr(self, "nifty_security_id", 13)),
                 exchange_segment="IDX_I",
                 instrument_type="INDEX",
                 from_date=from_date,
@@ -203,7 +204,7 @@ class DhanClient:
             if valid:
                 return valid[0]
         resp = self._rate_limited_option_call(
-            lambda: self.dhan.expiry_list(13, "IDX_I"), "NIFTY expiry list fetch"
+            lambda: self.dhan.expiry_list(getattr(self, "nifty_security_id", 13), "IDX_I"), "NIFTY expiry list fetch"
         )
         data = resp.get("data") or []
         dates = sorted(str(d) for d in data if str(d) >= today_s)
@@ -220,7 +221,7 @@ class DhanClient:
         if cached is not None and (time.monotonic() - cached[0]) < max(0.0, cache_seconds):
             return cached[1]
         resp = self._rate_limited_option_call(
-            lambda: self.dhan.option_chain(13, "IDX_I", expiry), "NIFTY option chain fetch"
+            lambda: self.dhan.option_chain(getattr(self, "nifty_security_id", 13), "IDX_I", expiry), "NIFTY option chain fetch"
         )
         self._oc_cache[expiry] = (time.monotonic(), resp)
         return resp
@@ -446,6 +447,8 @@ class DhanClient:
             & work["option_type"].isin(["CE", "PE"])
             & work["security_id"].notna()
             & work["strike"].notna()
+            & work["lot_size"].notna()
+            & (work["lot_size"] > 0)
             & (work["expiry"] >= today)
         )
         opts = work.loc[mask].copy()
