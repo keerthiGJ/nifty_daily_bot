@@ -762,25 +762,15 @@ async function refresh(){
     }
 
     const pnlEl = document.getElementById('pnl');
-    const totalPnl = (d.all_total_pnl !== null && d.all_total_pnl !== undefined) ? Number(d.all_total_pnl) : null;
+    const realizedTotal = Number((d.all_realized_pnl !== undefined && d.all_realized_pnl !== null) ? d.all_realized_pnl : (d.state.realized_pnl || 0));
+    pnlEl.textContent = (realizedTotal >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(realizedTotal));
+    pnlEl.className = 'big ' + cls(realizedTotal);
     if (p && d.unrealized_pnl !== null && d.unrealized_pnl !== undefined) {
-      pnlEl.textContent = (d.unrealized_pnl >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(d.unrealized_pnl));
-      pnlEl.className = 'big ' + cls(d.unrealized_pnl);
-      document.getElementById('pnlSub').textContent = 'Unrealized | LTP Rs. ' + fmt(d.ltp) + (d.unrealized_pct !== null ? ' (' + (d.unrealized_pct>=0?'+':'') + d.unrealized_pct + '%)' : '');
+      document.getElementById('pnlSub').textContent = 'Realized (all bots) | Live unrealized: ' + (d.unrealized_pnl >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(d.unrealized_pnl)) + ' | LTP Rs. ' + fmt(d.ltp);
     } else if (p) {
-      pnlEl.textContent = 'LTP n/a';
-      pnlEl.className = 'big';
-      document.getElementById('pnlSub').textContent = 'Option LTP could not be fetched. Retrying.';
-    } else if (totalPnl !== null) {
-      pnlEl.textContent = (totalPnl >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(totalPnl));
-      pnlEl.className = 'big ' + cls(totalPnl);
-      const n = (d.bots || []).length;
-      document.getElementById('pnlSub').textContent = 'All bots combined (realized + unrealized) | ' + n + ' bot(s)';
+      document.getElementById('pnlSub').textContent = 'Realized (all bots) | LTP n/a, retrying.';
     } else {
-      const rp = Number(d.state.realized_pnl || 0);
-      pnlEl.textContent = (rp >= 0 ? '+Rs. ' : '-Rs. ') + fmt(Math.abs(rp));
-      pnlEl.className = 'big ' + cls(rp);
-      document.getElementById('pnlSub').textContent = 'Realized PnL';
+      document.getElementById('pnlSub').textContent = 'Realized PnL (all bots)';
     }
 
     document.getElementById('sDate').textContent = d.state.session_date || '-';
