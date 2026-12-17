@@ -66,6 +66,7 @@ _STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", Path(os.getenv("STATE_FILE", "bot_s
 STOP_FLAG_FILE = BASE_DIR / f"stop_{_STATE_TAG}.flag"
 LOCK_FILE = BASE_DIR / f"bot_{_STATE_TAG}.lock"
 TRADE_JOURNAL_FILE = BASE_DIR / "trades_journal.csv"
+PAPER_SESSIONS_FILE = BASE_DIR / "paper_sessions.csv"
 JOURNAL_FIELDS = [
     "exit_time",
     "session_date",
@@ -136,6 +137,31 @@ def _journal_totals_for_date(date_str: str) -> dict:
     except Exception as exc:
         log.warning("Journal totals read failed: %s", exc)
     return totals
+
+
+def _append_paper_session_summary(today_str: str, strat_name: str, state_mgr, totals: dict) -> None:
+    """Append one paper session row. Never raise into the bot loop."""
+    try:
+        from bot.state_manager import DailyState
+        fields = ["session_date", "strategy", "mode", "trades", "gross_pnl", "charges", "net_pnl", "halted_reason"]
+        with file_lock(PAPER_SESSIONS_FILE):
+            new_file = not PAPER_SESSIONS_FILE.is_file()
+            with PAPER_SESSIONS_FILE.open("a", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=fields)
+                if new_file:
+                    writer.writeheader()
+                writer.writerow({
+                    "session_date": today_str,
+                    "strategy": strat_name,
+                    "mode": "PAPER",
+                    "trades": int(getattr(state_mgr.state, "trades_completed", 0)),
+                    "gross_pnl": round(float(totals.get("gross", 0.0)), 2),
+                    "charges": round(float(totals.get("charges", 0.0)), 2),
+                    "net_pnl": round(float(state_mgr.state.realized_pnl), 2),
+                    "halted_reason": state_mgr.state.halted_reason or "none",
+                })
+    except Exception as exc:
+        log.warning("Paper session summary write failed: %s", exc)
 
 
 def _stop_requested() -> bool:
@@ -1333,6 +1359,12 @@ def main() -> None:
         )
         log.info("EOD summary | %s", summary)
         send_alert("EOD summary", summary)
+        # Persist paper-session summary for the 20-session framework (PAPER mode only).
+        if not cfg.live_trading:
+            try:
+                _append_paper_session_summary(today_str, strat_name, state_mgr, totals)
+            except Exception as exc:
+                log.warning("Paper session summary write failed: %s", exc)
     except Exception as exc:
         log.warning("EOD summary failed: %s", exc)
 

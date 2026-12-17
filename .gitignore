@@ -2,6 +2,7 @@
 *.log
 bot_state*.json
 trades_journal.csv*
+paper_sessions.csv*
 stop_*.flag
 bot_*.lock
 __pycache__/

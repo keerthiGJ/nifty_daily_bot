@@ -204,3 +204,17 @@ class TestSignalAndFlags:
         assert main._stop_requested() is False
         flag.write_text("1")
         assert main._stop_requested() is True
+
+
+class TestPaperSessionSummary:
+    def test_append_paper_session_summary_writes_row(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(main, "PAPER_SESSIONS_FILE", tmp_path / "paper_sessions.csv")
+        from bot.state_manager import StateManager
+        sm = StateManager(tmp_path / "s.json", "2026-12-17", live_trading=False)
+        main._append_paper_session_summary("2026-12-17", "Renko", sm, {"gross": 100.0, "charges": 5.0})
+        p = tmp_path / "paper_sessions.csv"
+        assert p.is_file()
+        rows = list(csv.DictReader(p.open(encoding="utf-8")))
+        assert len(rows) == 1
+        assert rows[0]["session_date"] == "2026-12-17"
+        assert rows[0]["mode"] == "PAPER"
