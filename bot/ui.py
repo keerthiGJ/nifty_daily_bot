@@ -55,6 +55,29 @@ def _state_paths() -> list[Path]:
     if not out and STATE_PATH.is_file():
         out = [STATE_PATH]
     return out
+
+
+def _lock_path_for_state(sp: Path) -> Path:
+    """Lock file path used by a bot running on the given state file."""
+    tag = _re.sub(r"[^A-Za-z0-9_-]", "_", sp.stem or "bot_state")
+    return sp.parent / f"bot_{tag}.lock"
+
+
+def _bot_running(sp: Path) -> bool:
+    """True if a bot process holds the lock for this state file."""
+    lp = _lock_path_for_state(sp)
+    if not lp.is_file():
+        return False
+    try:
+        pid = int(lp.read_text(encoding="utf-8").strip() or "0")
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    try:
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        return False
 HOLIDAY_FILE = BASE_DIR / "data" / "nse_holidays.txt"
 IST = ZoneInfo("Asia/Kolkata")
 HOST = "127.0.0.1"
@@ -319,6 +342,7 @@ def _status() -> dict:
             "halted_reason": s.get("halted_reason") or "",
             "session_date": s.get("session_date") or "",
             "has_position": pos is not None,
+            "running": _bot_running(sp),
             "open_position": pos,
             "ltp": bot_ltp,
             "unrealized_pnl": bot_unreal,
@@ -339,8 +363,6 @@ def _status() -> dict:
                 except (TypeError, ValueError):
                     unrealized_pct = None
                 break
-
-    all_total = round(all_realized + all_unrealized, 2)
 
     proc = _find_bot_process()
     mode = "?"
@@ -400,7 +422,6 @@ def _status() -> dict:
         "all_realized_pnl": round(all_realized, 2),
         "all_trades_completed": all_trades,
         "all_unrealized_pnl": (round(all_unrealized, 2) if has_unrealized else None),
-        "all_total_pnl": all_total,
         "position": position,
         "ltp": ltp,
         "unrealized_pnl": unrealized,
@@ -660,15 +681,16 @@ function renderHistory(rows){
 function renderBots(bots){
   const box = document.getElementById('botsBox');
   if(!bots || !bots.length){ box.innerHTML = '<div class="empty">No bot state found.</div>'; return; }
-  let html = '<div class="table-wrap"><table class="trades"><thead><tr><th>Bot</th><th class="num">Trades</th><th class="num">Realized</th><th class="num">Unrealized</th><th>Open pos</th><th>Halted</th></tr></thead><tbody>';
+  let html = '<div class="table-wrap"><table class="trades"><thead><tr><th>Bot</th><th>Status</th><th class="num">Trades</th><th class="num">Realized</th><th class="num">Unrealized</th><th>Open pos</th><th>Halted</th></tr></thead><tbody>';
   for(const b of bots){
     const rp = Number(b.realized_pnl || 0);
     const up = (b.unrealized_pnl === null || b.unrealized_pnl === undefined) ? null : Number(b.unrealized_pnl);
-    html += '<tr><td>' + esc(b.name) + '</td><td class="num">' + (b.trades_completed ?? 0) + '</td><td class="num ' + cls(rp) + '">' + (rp>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(rp)) + '</td><td class="num ' + (up===null?'':cls(up)) + '">' + (up===null?'-':((up>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(up)))) + '</td><td>' + (b.has_position ? esc((b.open_position||{}).trading_symbol || 'yes') : '-') + '</td><td>' + esc(b.halted_reason || '-') + '</td></tr>';
+    const st = b.running ? 'Running' : 'Stopped';
+    html += '<tr><td>' + esc(b.name) + '</td><td class="' + (b.running ? 'pos' : 'neg') + '">' + st + '</td><td class="num">' + (b.trades_completed ?? 0) + '</td><td class="num ' + cls(rp) + '">' + (rp>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(rp)) + '</td><td class="num ' + (up===null?'':cls(up)) + '">' + (up===null?'-':((up>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(up)))) + '</td><td>' + (b.has_position ? esc((b.open_position||{}).trading_symbol || 'yes') : '-') + '</td><td>' + esc(b.halted_reason || '-') + '</td></tr>';
   }
   const totR = bots.reduce((a,b)=>a+Number(b.realized_pnl||0),0);
   const totU = bots.reduce((a,b)=>a+Number(b.unrealized_pnl||0),0);
-  html += '<tr><td><b>Total</b></td><td class="num"><b>' + bots.reduce((a,b)=>a+(b.trades_completed||0),0) + '</b></td><td class="num ' + cls(totR) + '"><b>' + (totR>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totR)) + '</b></td><td class="num ' + cls(totU) + '"><b>' + (totU>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totU)) + '</b></td><td></td><td></td></tr>';
+  html += '<tr><td><b>Total</b></td><td></td><td class="num"><b>' + bots.reduce((a,b)=>a+(b.trades_completed||0),0) + '</b></td><td class="num ' + cls(totR) + '"><b>' + (totR>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totR)) + '</b></td><td class="num ' + cls(totU) + '"><b>' + (totU>=0?'+':'-') + 'Rs. ' + fmt(Math.abs(totU)) + '</b></td><td></td><td></td></tr>';
   box.innerHTML = html + '</tbody></table></div>';
 }
 

@@ -6,6 +6,7 @@ Run from the project root:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -224,6 +225,28 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["ltp"], 110.0)
         self.assertEqual(status["unrealized_pnl"], 650.0)
         self.assertEqual(status["all_unrealized_pnl"], 650.0)
+
+    def test_bot_running_status_from_lock_file(self):
+        # A live lock file (current pid) marks the bot as running.
+        lock_path = ui._lock_path_for_state(self.state_path)
+        lock_path.write_text(str(os.getpid()), encoding="utf-8")
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+            status = ui._status()
+        self.assertEqual(len(status["bots"]), 1)
+        self.assertTrue(status["bots"][0]["running"])
+
+    def test_bot_running_false_without_lock_file(self):
+        self.state_path.write_text(
+            json.dumps({"session_date": "2026-12-17", "trades_completed": 1, "realized_pnl": 10.0, "open_position": None}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(ui, "_cached_ltp", return_value=0.0):
+            status = ui._status()
+        self.assertFalse(status["bots"][0]["running"])
 
     def test_no_positions_all_unrealized_none(self):
         self.state_path.write_text(
