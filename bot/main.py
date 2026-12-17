@@ -354,7 +354,13 @@ def main() -> None:
         std_dev=cfg.bb_std,
         stop_loss_pct=cfg.bb_stop_loss_pct,
     )
-    orb_engine = ORBEngine(range_min=30, rr=3.0)
+    orb_engine = ORBEngine(
+        range_min=30,
+        rr=3.0,
+        confirm_bars=cfg.orb_confirm_bars,
+        range_max_pct=cfg.orb_range_max_pct,
+        range_min_pct=cfg.orb_range_min_pct,
+    )
 
     # Restore in-memory engine state saved before a restart (same session).
     saved_engine_state = state_mgr.get_engine_state()

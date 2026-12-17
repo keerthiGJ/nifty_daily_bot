@@ -468,3 +468,49 @@ class ORBEngineTests(unittest.TestCase):
                            stop_underlying=99.0, target_underlying=108.0)
         self.assertEqual(dec.action, "EXIT")
         self.assertEqual(dec.exit_reason, "STOP")
+
+    def test_confirm_bars_holds_first_breakout(self):
+        eng = ORBEngine(range_min=3, rr=2.0, confirm_bars=2)
+        closes = [100.0, 101.0, 99.0, 102.0]
+        df = self._bars(closes)
+        dec = eng.evaluate(df, is_open=False)
+        self.assertEqual(dec.action, "HOLD")
+
+    def test_confirm_bars_enters_on_second_breakout(self):
+        eng = ORBEngine(range_min=3, rr=2.0, confirm_bars=2)
+        closes = [100.0, 101.0, 99.0, 102.0, 103.0]
+        df = self._bars(closes)
+        dec = eng.evaluate(df, is_open=False)
+        self.assertEqual(dec.action, "ENTER_LONG")
+
+    def test_confirm_bars_resets_on_return_to_range(self):
+        eng = ORBEngine(range_min=3, rr=2.0, confirm_bars=2)
+        closes = [100.0, 101.0, 99.0, 102.0, 100.5, 103.0]
+        df = self._bars(closes)
+        dec = eng.evaluate(df, is_open=False)
+        # last bar 103 breaks, but previous bar returned to range -> count reset to 1
+        self.assertEqual(dec.action, "HOLD")
+
+    def test_range_max_pct_skips_wide_range(self):
+        eng = ORBEngine(range_min=3, rr=2.0, range_max_pct=0.01)
+        # range 99..101 = 2% of ~100 -> exceeds 1%
+        closes = [100.0, 101.0, 99.0, 102.0]
+        df = self._bars(closes)
+        dec = eng.evaluate(df, is_open=False)
+        self.assertEqual(dec.action, "HOLD")
+
+    def test_range_min_pct_skips_tight_range(self):
+        eng = ORBEngine(range_min=3, rr=2.0, range_min_pct=0.05)
+        # range 100..100.1 = 0.1% -> below 5%
+        closes = [100.0, 100.1, 100.0, 101.0]
+        df = self._bars(closes)
+        # range high 100.1 low 100.0 -> tight; expect HOLD due to min pct
+        dec = eng.evaluate(df, is_open=False)
+        self.assertEqual(dec.action, "HOLD")
+
+    def test_default_behavior_unchanged(self):
+        eng = ORBEngine(range_min=3, rr=2.0)
+        closes = [100.0, 101.0, 99.0, 102.0]
+        df = self._bars(closes)
+        dec = eng.evaluate(df, is_open=False)
+        self.assertEqual(dec.action, "ENTER_LONG")

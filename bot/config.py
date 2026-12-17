@@ -84,6 +84,9 @@ class BotConfig:
     paper_slippage_points: float = 0.5
     orb_lots: int = 1
     orb_max_loss: float = 3500.0
+    orb_confirm_bars: int = 1
+    orb_range_max_pct: float = 0.0
+    orb_range_min_pct: float = 0.0
     charges_enabled: bool = True
     brokerage_per_order: float = 20.0
     skip_event_days: bool = True
@@ -127,6 +130,9 @@ class BotConfig:
             bollinger_max_loss=bb_max_loss,
             orb_lots=orb_lots,
             orb_max_loss=orb_max_loss,
+            orb_confirm_bars=max(1, int(os.getenv("ORB_CONFIRM_BARS", "1"))),
+            orb_range_max_pct=max(0.0, float(os.getenv("ORB_RANGE_MAX_PCT", "0.0"))),
+            orb_range_min_pct=max(0.0, float(os.getenv("ORB_RANGE_MIN_PCT", "0.0"))),
             renko_box_size=float(os.getenv("RENKO_BOX_SIZE", "12.5")),
             renko_reversal_ratio=max(1, int(os.getenv("RENKO_REVERSAL_RATIO", "4"))),
             bb_period=int(os.getenv("BB_PERIOD", "20")),

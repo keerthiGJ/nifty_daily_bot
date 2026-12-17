@@ -249,11 +249,24 @@ class ORBEngine:
     the caller (main.py checks last_entry_time).
     """
 
-    def __init__(self, range_min: int = 30, rr: float = 3.0) -> None:
+    def __init__(
+        self,
+        range_min: int = 30,
+        rr: float = 3.0,
+        confirm_bars: int = 1,
+        range_max_pct: float = 0.0,
+        range_min_pct: float = 0.0,
+    ) -> None:
         self.range_min = int(range_min)
         self.rr = float(rr)
+        self.confirm_bars = max(1, int(confirm_bars))
+        self.range_max_pct = float(range_max_pct or 0.0)
+        self.range_min_pct = float(range_min_pct or 0.0)
         self._entry_bar_ts = None
         self._exit_bar_ts = None
+        self._pending_side = ""
+        self._pending_count = 0
+        self._pending_bar_ts = None
 
     def evaluate(
         self,
@@ -297,6 +310,14 @@ class ORBEngine:
 
         c = float(latest["close"])
 
+        # Range sanity: skip overly wide (choppy) or overly tight (sweep-prone) ranges.
+        if c > 0:
+            range_pct = (or_high - or_low) / c
+            if self.range_max_pct > 0 and range_pct > self.range_max_pct:
+                return TradeDecision(action="HOLD")
+            if self.range_min_pct > 0 and range_pct < self.range_min_pct:
+                return TradeDecision(action="HOLD")
+
         if is_open:
             if latest_ts == self._entry_bar_ts:
                 return TradeDecision(action="HOLD")
@@ -319,7 +340,29 @@ class ORBEngine:
         if latest_ts == self._exit_bar_ts or latest_ts == self._entry_bar_ts:
             return TradeDecision(action="HOLD")
 
-        if c > or_high:
+        # Count trailing consecutive breakout closes (confirmation filter).
+        post = today[today["timestamp"] >= pd.Timestamp(range_end)]
+        _side = ""
+        _count = 0
+        for _, _row in post.iterrows():
+            _cc = float(_row["close"])
+            if _cc > or_high:
+                if _side == "LONG":
+                    _count += 1
+                else:
+                    _side = "LONG"
+                    _count = 1
+            elif _cc < or_low:
+                if _side == "SHORT":
+                    _count += 1
+                else:
+                    _side = "SHORT"
+                    _count = 1
+            else:
+                _side = ""
+                _count = 0
+
+        if c > or_high and _count >= self.confirm_bars:
             risk = c - or_low
             if risk > 0:
                 target = c + self.rr * risk
@@ -331,7 +374,7 @@ class ORBEngine:
                     target_underlying=target,
                 )
 
-        if c < or_low:
+        if c < or_low and _count >= self.confirm_bars:
             risk = or_high - c
             if risk > 0:
                 target = c - self.rr * risk
