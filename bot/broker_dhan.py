@@ -621,6 +621,35 @@ class DhanClient:
 
         return "UNKNOWN", 0.0, f"order {order_id} state={status}/{detail}; positions_api_ok={api_ok}"
 
+    def _order_filled_qty(self, order_id: str) -> tuple[int, int]:
+        """Return (filled_qty, requested_qty) parsed from the broker order book."""
+        try:
+            st = self.dhan.get_order_by_id(order_id)
+        except Exception:
+            return 0, 0
+        if not isinstance(st, dict) or str(st.get("status", "")).lower() != "success":
+            return 0, 0
+        odata = st.get("data")
+        if isinstance(odata, list) and odata:
+            odata = odata[0]
+        if not isinstance(odata, dict):
+            return 0, 0
+
+        def num(*keys: str) -> int:
+            for key in keys:
+                val = odata.get(key)
+                if val in (None, ""):
+                    continue
+                try:
+                    return int(float(val))
+                except (TypeError, ValueError):
+                    continue
+            return 0
+
+        filled = num("tradedQty", "traded_qty", "filledQty", "filled_qty", "executedQty", "executed_qty")
+        requested = num("quantity", "qty", "orderQty", "order_qty", "totalQty")
+        return filled, requested
+
     def place_protective_sl(
         self, contract: OptionContract, quantity: int, trigger_price: float, tag: str = "SL"
     ) -> tuple[bool, str]:
@@ -745,23 +774,44 @@ class DhanClient:
             time.sleep(1.0)
             s, px, detail = self._order_status(order_id)
             if s == "FILLED":
+                filled, _ = self._order_filled_qty(order_id)
+                if 0 < filled < quantity:
+                    return True, px, f"PARTIAL|{order_id}|{filled}"
                 return True, px, order_id
             if s == "FAILED":
+                filled, _ = self._order_filled_qty(order_id)
+                if filled > 0:
+                    px2 = px if px > 0 else (self.get_ltp("NSE_FNO", contract.security_id) if False else px)
+                    if px2 <= 0:
+                        px2 = self.get_ltp("NSE_FNO", contract.security_id)
+                    return True, (px2 if px2 > 0 else 0.0), f"PARTIAL|{order_id}|{filled}"
                 return False, 0.0, f"Order {order_id} ended with {detail}"
             if attempt >= 5:
                 # While waiting, also check positions in case the order book lags.
                 res, rpx, _ = self.resolve_order(contract, side, quantity, order_id, allow_cancel=False)
                 if res == "FILLED":
+                    filled, _ = self._order_filled_qty(order_id)
+                    if 0 < filled < quantity:
+                        return True, rpx, f"PARTIAL|{order_id}|{filled}"
                     return True, rpx, order_id
                 if res == "FAILED":
+                    filled, _ = self._order_filled_qty(order_id)
+                    if filled > 0:
+                        return True, (rpx if rpx > 0 else self.get_ltp("NSE_FNO", contract.security_id)), f"PARTIAL|{order_id}|{filled}"
                     return False, 0.0, f"Order {order_id} failed"
 
         for _ in range(2):
             time.sleep(5.0)
             res, rpx, _ = self.resolve_order(contract, side, quantity, order_id, allow_cancel=True)
             if res == "FILLED":
+                filled, _ = self._order_filled_qty(order_id)
+                if 0 < filled < quantity:
+                    return True, rpx, f"PARTIAL|{order_id}|{filled}"
                 return True, rpx, order_id
             if res == "FAILED":
+                filled, _ = self._order_filled_qty(order_id)
+                if filled > 0:
+                    return True, (rpx if rpx > 0 else self.get_ltp("NSE_FNO", contract.security_id)), f"PARTIAL|{order_id}|{filled}"
                 return False, 0.0, f"Order {order_id} cancelled/not filled"
 
         return False, 0.0, f"ORDER_UNKNOWN|{order_id}|fill state unconfirmed; check Dhan order book"

@@ -38,6 +38,7 @@ class DailyState:
     halted_reason: str = ""
     open_position: dict[str, Any] | None = None
     engine_state: dict[str, Any] | None = None
+    pending_orders: list[Any] | None = None
 
 
 class StateManager:
@@ -67,6 +68,7 @@ class StateManager:
                     halted_reason=str(raw.get("halted_reason", "")),
                     open_position=raw.get("open_position"),
                     engine_state=raw.get("engine_state") if isinstance(raw.get("engine_state"), dict) else None,
+                    pending_orders=raw.get("pending_orders") if isinstance(raw.get("pending_orders"), list) else None,
                 )
         except Exception:
             return None
@@ -126,6 +128,13 @@ class StateManager:
 
     def set_engine_state(self, engine_state: dict) -> None:
         self.state.engine_state = dict(engine_state)
+        self._save(self.state)
+
+    def get_pending_orders(self) -> list:
+        return list(self.state.pending_orders or [])
+
+    def set_pending_orders(self, orders: list) -> None:
+        self.state.pending_orders = list(orders)
         self._save(self.state)
 
     @property

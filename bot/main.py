@@ -650,6 +650,26 @@ def main() -> None:
             slippage_points=cfg.paper_slippage_points,
         )
         if ok:
+            _parsed = None
+            try:
+                from bot.order_state import parse_partial_info
+                _parsed = parse_partial_info(info)
+            except Exception:
+                _parsed = None
+            if _parsed is not None:
+                _oid, _filled = _parsed
+                remaining = pos.quantity - (_filled if _filled > 0 else 0)
+                if remaining <= 0:
+                    finalize_exit(pos, reason, exit_px, _oid, halt_day)
+                    return "ok", _oid
+                # Partial sell: update position quantity, keep open.
+                pos.quantity = remaining
+                try:
+                    state_mgr.set_open_position(pos)
+                except Exception:
+                    pass
+                send_alert("Partial sell", f"{pos.trading_symbol} sold {_filled}/{pos.quantity + _filled}; {remaining} remain.")
+                return "failed", _oid
             finalize_exit(pos, reason, exit_px, info, halt_day)
             return "ok", info
         if info.startswith("ORDER_UNKNOWN|"):
@@ -1071,6 +1091,24 @@ def main() -> None:
             if ok:
                 sl_order_id = ""
                 emergency_flattened = False
+                # Partial-fill awareness: a BUY may have filled less than requested.
+                try:
+                    from bot.order_state import parse_partial_info
+                    _partial = parse_partial_info(order_id)
+                except Exception:
+                    _partial = None
+                if _partial is not None:
+                    _pid, _pfilled = _partial
+                    if _pfilled > 0 and _pfilled < qty:
+                        qty = _pfilled
+                        filled_qty_partial = True
+                    else:
+                        filled_qty_partial = False
+                    order_id = _pid if _pid else order_id
+                    if filled_qty_partial:
+                        send_alert("Partial fill", f"{contract.trading_symbol} BUY filled {qty}/{lots * contract.lot_size}.")
+                else:
+                    filled_qty_partial = False
                 if cfg.live_trading and cfg.broker_sl_enabled and fill_px > 0 and qty > 0:
                     if strat_name == "BollingerBands":
                         max_loss_cap = cfg.bollinger_max_loss
@@ -1182,6 +1220,22 @@ def main() -> None:
                                         tag="EMRG_FLAT", slippage_points=cfg.paper_slippage_points,
                                     )
                                     if ok2:
+                                        _p = None
+                                        try:
+                                            from bot.order_state import parse_partial_info
+                                            _p = parse_partial_info(oid2)
+                                        except Exception:
+                                            _p = None
+                                        if _p is not None:
+                                            _oid2, _filled2 = _p
+                                            if _filled2 > 0 and _filled2 < remaining:
+                                                # Partial square-off: keep trying.
+                                                if emrg_pos is not None:
+                                                    emrg_pos.quantity = max(1, remaining - _filled2)
+                                                send_alert("Partial flatten", f"{contract.trading_symbol} flattened {_filled2}/{remaining}.")
+                                                time.sleep(1.0)
+                                                continue
+                                            oid2 = _oid2 if _oid2 else oid2
                                         if emrg_pos is not None:
                                             try:
                                                 finalize_exit(emrg_pos, "BROKER_SL_FAILED", fill_px2, oid2, True)
