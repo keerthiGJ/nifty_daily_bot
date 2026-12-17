@@ -66,7 +66,7 @@ _STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", Path(os.getenv("STATE_FILE", "bot_s
 STOP_FLAG_FILE = BASE_DIR / f"stop_{_STATE_TAG}.flag"
 LOCK_FILE = BASE_DIR / f"bot_{_STATE_TAG}.lock"
 TRADE_JOURNAL_FILE = BASE_DIR / "trades_journal.csv"
-PAPER_SESSIONS_FILE = BASE_DIR / "paper_sessions.csv"
+PAPER_SESSIONS_FILE = Path(os.getenv("PAPER_SESSIONS_FILE", str(BASE_DIR / "paper_sessions.csv")))
 JOURNAL_FIELDS = [
     "exit_time",
     "session_date",
@@ -140,26 +140,69 @@ def _journal_totals_for_date(date_str: str) -> dict:
 
 
 def _append_paper_session_summary(today_str: str, strat_name: str, state_mgr, totals: dict) -> None:
-    """Append one paper session row. Never raise into the bot loop."""
+    """Append one paper session row. Never raise into the bot loop.
+
+    Idempotent: a second call for the same (date, strategy, mode) with identical
+    values is a no-op. Conflicting repeats are logged and not overwritten.
+    """
     try:
-        from bot.state_manager import DailyState
-        fields = ["session_date", "strategy", "mode", "trades", "gross_pnl", "charges", "net_pnl", "halted_reason"]
+        from bot.state_manager import DailyState  # noqa: F401
+        fields = ["session_id", "session_date", "strategy", "mode", "session_status", "trades", "gross_pnl", "charges", "net_pnl", "halted_reason"]
+        session_id = f"{today_str}|{strat_name}|PAPER"
+        new_row = {
+            "session_id": session_id,
+            "session_date": today_str,
+            "strategy": strat_name,
+            "mode": "PAPER",
+            "session_status": "completed",
+            "trades": int(getattr(state_mgr.state, "trades_completed", 0)),
+            "gross_pnl": round(float(totals.get("gross", 0.0)), 2),
+            "charges": round(float(totals.get("charges", 0.0)), 2),
+            "net_pnl": round(float(state_mgr.state.realized_pnl), 2),
+            "halted_reason": state_mgr.state.halted_reason or "none",
+        }
         with file_lock(PAPER_SESSIONS_FILE):
-            new_file = not PAPER_SESSIONS_FILE.is_file()
+            existing = []
+            if PAPER_SESSIONS_FILE.is_file():
+                try:
+                    with PAPER_SESSIONS_FILE.open("r", newline="", encoding="utf-8") as fh:
+                        existing = list(csv.DictReader(fh))
+                except Exception as exc:
+                    log.warning("Paper session read failed: %s", exc)
+                    existing = []
+            same_key = [r for r in existing if str(r.get("session_date")) == today_str and str(r.get("strategy")) == strat_name and str(r.get("mode")) == "PAPER"]
+            if same_key:
+                def _norm(r):
+                    return (
+                        str(r.get("trades")),
+                        str(r.get("gross_pnl")),
+                        str(r.get("charges")),
+                        str(r.get("net_pnl")),
+                        str(r.get("halted_reason")),
+                        str(r.get("session_status")),
+                    )
+                new_norm = (str(new_row["trades"]), str(new_row["gross_pnl"]), str(new_row["charges"]), str(new_row["net_pnl"]), str(new_row["halted_reason"]), "completed")
+                if any(_norm(r) == new_norm for r in same_key):
+                    log.info("Paper session already recorded for %s; skipping duplicate.", today_str)
+                    return
+                log.warning("Conflicting paper session record for %s; not overwriting. Existing=%s New=%s", today_str, same_key, new_row)
+                return
+            new_file = not PAPER_SESSIONS_FILE.is_file() or not existing
+            old_fields = list(existing[0].keys()) if existing else []
+            if existing and old_fields != fields:
+                try:
+                    with PAPER_SESSIONS_FILE.open("w", newline="", encoding="utf-8") as fh:
+                        writer = csv.DictWriter(fh, fieldnames=fields)
+                        writer.writeheader()
+                        for r in existing:
+                            writer.writerow({k: r.get(k, "") for k in fields})
+                except Exception as exc:
+                    log.warning("Paper session header migrate failed: %s", exc)
             with PAPER_SESSIONS_FILE.open("a", newline="", encoding="utf-8") as fh:
                 writer = csv.DictWriter(fh, fieldnames=fields)
-                if new_file:
+                if new_file and not existing:
                     writer.writeheader()
-                writer.writerow({
-                    "session_date": today_str,
-                    "strategy": strat_name,
-                    "mode": "PAPER",
-                    "trades": int(getattr(state_mgr.state, "trades_completed", 0)),
-                    "gross_pnl": round(float(totals.get("gross", 0.0)), 2),
-                    "charges": round(float(totals.get("charges", 0.0)), 2),
-                    "net_pnl": round(float(state_mgr.state.realized_pnl), 2),
-                    "halted_reason": state_mgr.state.halted_reason or "none",
-                })
+                writer.writerow({k: new_row.get(k, "") for k in fields})
     except Exception as exc:
         log.warning("Paper session summary write failed: %s", exc)
 

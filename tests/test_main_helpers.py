@@ -218,3 +218,26 @@ class TestPaperSessionSummary:
         assert len(rows) == 1
         assert rows[0]["session_date"] == "2026-12-17"
         assert rows[0]["mode"] == "PAPER"
+
+    def test_idempotent_session_write(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(main, "PAPER_SESSIONS_FILE", tmp_path / "paper_sessions.csv")
+        from bot.state_manager import StateManager
+        sm = StateManager(tmp_path / "s.json", "2026-12-17", live_trading=False)
+        main._append_paper_session_summary("2026-12-17", "Renko", sm, {"gross": 100.0, "charges": 5.0})
+        main._append_paper_session_summary("2026-12-17", "Renko", sm, {"gross": 100.0, "charges": 5.0})
+        p = tmp_path / "paper_sessions.csv"
+        rows = list(__import__("csv").DictReader(p.open(encoding="utf-8")))
+        assert len(rows) == 1
+
+    def test_conflicting_session_not_overwritten(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(main, "PAPER_SESSIONS_FILE", tmp_path / "paper_sessions.csv")
+        from bot.state_manager import StateManager
+        sm = StateManager(tmp_path / "s.json", "2026-12-17", live_trading=False)
+        main._append_paper_session_summary("2026-12-17", "Renko", sm, {"gross": 100.0, "charges": 5.0})
+        sm2 = StateManager(tmp_path / "s2.json", "2026-12-17", live_trading=False)
+        # change realized pnl by setting state
+        sm2.state.realized_pnl = 999.0
+        main._append_paper_session_summary("2026-12-17", "Renko", sm2, {"gross": 200.0, "charges": 5.0})
+        p = tmp_path / "paper_sessions.csv"
+        rows = list(__import__("csv").DictReader(p.open(encoding="utf-8")))
+        assert len(rows) == 1

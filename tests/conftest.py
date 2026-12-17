@@ -41,4 +41,5 @@ os.environ["VIX_HIGH_LEVEL"] = "18"
 os.environ["VIX_HIGH_LOTS"] = "1"
 os.environ["LOG_FILE"] = str(_TMP / "test_bot.log")
 os.environ["STATE_FILE"] = str(_TMP / "test_state.json")
+os.environ["PAPER_SESSIONS_FILE"] = str(_TMP / "test_paper_sessions.csv")
 os.environ["STRATEGY_MODE"] = "RENKO_BB"
