@@ -45,15 +45,20 @@ def main() -> None:
     security_id = int(position["security_id"])
     entry = float(position["entry_option_price"])
     qty = int(position["quantity"])
+    direction = str(position.get("direction", "LONG")).upper()
     ltp = fetch_ltp(client, "NSE_FNO", security_id)
 
-    print(f"Open position    : {position.get('direction', '')} {position.get('trading_symbol', '')}")
+    print(f"Open position    : {direction} {position.get('trading_symbol', '')}")
     print(f"Entry time       : {position.get('entry_time', '-')}")
     print(f"Quantity         : {qty}")
     print(f"Entry price      : Rs. {entry:.2f}")
     if ltp > 0:
-        pnl = (ltp - entry) * qty
-        pct = ((ltp - entry) / entry * 100.0) if entry > 0 else 0.0
+        if direction == "SHORT":
+            pnl = (entry - ltp) * qty
+            pct = ((entry - ltp) / entry * 100.0) if entry > 0 else 0.0
+        else:
+            pnl = (ltp - entry) * qty
+            pct = ((ltp - entry) / entry * 100.0) if entry > 0 else 0.0
         print(f"Option LTP       : Rs. {ltp:.2f}")
         print(f"Unrealized PnL   : Rs. {pnl:+.2f} ({pct:+.2f}%)")
     else:

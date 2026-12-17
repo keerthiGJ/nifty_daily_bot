@@ -8,7 +8,17 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import socket
 import pandas as pd
+
+# Force IPv4 on Windows: some Python builds hang on IPv6 resolution.
+_orig_getaddrinfo = socket.getaddrinfo
+def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    try:
+        return [r for r in _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags) if r[0] == socket.AF_INET]
+    except Exception:
+        return _orig_getaddrinfo(host, port, family, type, proto, flags)
+socket.getaddrinfo = _ipv4_getaddrinfo
 from dhanhq import DhanContext, dhanhq
 
 from bot.costs import paper_fill_price
@@ -65,7 +75,7 @@ class DhanClient:
         self._last_ticker_request = 0.0
         self._ltp_min_interval = 1.1
         self._ltp_cache_ttl = 1.0
-        self._ltp_max_stale = 5.0
+        self._ltp_max_stale = 60.0
         self._ltp_attempts = 3
         self._ltp_retry_delay = 0.4
         self._ltp_fail_streak = 0
@@ -324,6 +334,55 @@ class DhanClient:
                 # Fallback: full market quote endpoint (heavier, sometimes works when ticker fails).
                 try:
                     ltp = self._ticker_call(self.dhan.quote_data, segment, security_id)
+                except Exception as exc:
+                    last_err = exc
+            if ltp <= 0 and segment in ("NSE_FNO", "IDX_I"):
+                # Fallback: option chain (works even when ticker/quote return empty for
+                # a specific contract). Search the chain matching this contract's expiry.
+                try:
+                    expiry = None
+                    if segment == "NSE_FNO":
+                        try:
+                            opts = self._load_nifty_options()
+                            rows = opts[opts["security_id"] == int(security_id)]
+                            if not rows.empty:
+                                expiry = str(rows.iloc[0]["expiry"])
+                        except Exception:
+                            expiry = None
+                    chain = self.fetch_nifty_option_chain(expiry=expiry, cache_seconds=30.0)
+                    payload = chain.get("data") if isinstance(chain, dict) else None
+                    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+                        payload = payload["data"]
+                    if segment == "IDX_I":
+                        val = payload.get("last_price") if isinstance(payload, dict) else None
+                        try:
+                            price = float(val)
+                        except (TypeError, ValueError):
+                            price = 0.0
+                        if price > 0:
+                            ltp = price
+                    else:
+                        oc = payload.get("oc") if isinstance(payload, dict) else None
+                        if isinstance(oc, dict):
+                            for sides in oc.values():
+                                if not isinstance(sides, dict):
+                                    continue
+                                for key in ("ce", "pe", "CE", "PE"):
+                                    o = sides.get(key)
+                                    if not isinstance(o, dict):
+                                        continue
+                                    if int(o.get("security_id", 0) or 0) != int(security_id):
+                                        continue
+                                    val = o.get("last_price") or o.get("ltp") or o.get("LTP")
+                                    try:
+                                        price = float(val)
+                                    except (TypeError, ValueError):
+                                        price = 0.0
+                                    if price > 0:
+                                        ltp = price
+                                        break
+                                if ltp > 0:
+                                    break
                 except Exception as exc:
                     last_err = exc
             if ltp > 0:

@@ -337,6 +337,7 @@ def main() -> None:
             pos.entry_option_price,
             exit_px,
             pos.quantity,
+            direction=pos.direction,
             charges_enabled=cfg.charges_enabled,
             brokerage_per_order=cfg.brokerage_per_order,
         )
@@ -531,7 +532,10 @@ def main() -> None:
             if opt_ltp > 0:
                 last_mtm_ok = time.monotonic()
                 mtm_skip_alerted = False
-                unrealized_pnl = (opt_ltp - open_pos.entry_option_price) * open_pos.quantity
+                if str(open_pos.direction).upper() == "SHORT":
+                    unrealized_pnl = (open_pos.entry_option_price - opt_ltp) * open_pos.quantity
+                else:
+                    unrealized_pnl = (opt_ltp - open_pos.entry_option_price) * open_pos.quantity
                 if open_pos.strategy == "BollingerBands":
                     max_loss_cap = cfg.bollinger_max_loss
                 elif open_pos.strategy == "ORB":

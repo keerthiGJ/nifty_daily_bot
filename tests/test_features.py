@@ -70,6 +70,13 @@ class ChargesTests(unittest.TestCase):
     def test_net_pnl_charges_disabled(self):
         self.assertEqual(costs.net_trade_pnl(320.0, 325.0, 65, charges_enabled=False), (325.0, 0.0, 325.0))
 
+    def test_net_pnl_short_direction_orb_regression(self):
+        # ORB SHORT PE: entry 222.60 -> exit 175.60 must be a profit, not a loss.
+        gross, charges, net = costs.net_trade_pnl(222.6, 175.6, 65, direction="SHORT")
+        self.assertEqual(gross, 3055.0)
+        self.assertEqual(charges, 69.78)
+        self.assertEqual(net, 2985.22)
+
     def test_paper_fill_slippage_buy_and_sell(self):
         self.assertEqual(costs.paper_fill_price(100.0, "BUY", 0.5), 100.5)
         self.assertEqual(costs.paper_fill_price(100.0, "SELL", 0.5), 99.5)

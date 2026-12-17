@@ -371,6 +371,27 @@ class UiJournalTests(unittest.TestCase):
                 trades = ui._load_trades()
             self.assertEqual(len(trades), 2)
 
+    def test_orb_short_journal_row_regression(self):
+        # Corrected ORB SHORT row must keep the flipped (positive) pnl.
+        with tempfile.TemporaryDirectory() as tmp:
+            jp = Path(tmp) / "journal.csv"
+            with jp.open("w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=main.JOURNAL_FIELDS)
+                w.writeheader()
+                w.writerow({**{k: "" for k in main.JOURNAL_FIELDS},
+                            "session_date": "2026-12-17", "strategy": "ORB",
+                            "direction": "SHORT", "quantity": "65",
+                            "entry_option_price": "222.6", "exit_option_price": "175.6",
+                            "pnl": "2985.22", "gross_pnl": "3055.0", "charges": "69.78",
+                            "exit_reason": "DAILY_TOTAL_MAX_LOSS"})
+            with mock.patch.object(ui, "JOURNAL_PATH", jp):
+                trades = ui._load_trades()
+            self.assertEqual(len(trades), 1)
+            self.assertEqual(trades[0]["strategy"], "ORB")
+            self.assertEqual(trades[0]["direction"], "SHORT")
+            self.assertEqual(float(trades[0]["pnl"]), 2985.22)
+            self.assertEqual(float(trades[0]["gross_pnl"]), 3055.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

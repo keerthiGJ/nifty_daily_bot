@@ -61,7 +61,9 @@ class FakeProc:
 
 class FindBotProcessTests(unittest.TestCase):
     def run_find(self, procs):
-        with mock.patch.object(ui.psutil, "process_iter", return_value=procs):
+        missing = Path(tempfile.gettempdir()) / "no_such_bot_lock_12345.lock"
+        with mock.patch.object(ui, "LOCK_PATH", missing), \
+             mock.patch.object(ui.psutil, "process_iter", return_value=procs):
             return ui._find_bot_process()
 
     def test_empty_process_list_returns_none(self):

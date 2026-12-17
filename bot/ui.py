@@ -33,6 +33,7 @@ import re as _re
 STATE_PATH = _resolve_path("STATE_FILE", "bot_state.json")
 LOG_PATH = _resolve_path("LOG_FILE", "bot.log")
 _STATE_TAG = _re.sub(r"[^A-Za-z0-9_-]", "_", STATE_PATH.stem or "bot_state")
+LOCK_PATH = BASE_DIR / f"bot_{_STATE_TAG}.lock"
 STOP_FLAG = BASE_DIR / f"stop_{_STATE_TAG}.flag"
 JOURNAL_PATH = BASE_DIR / "trades_journal.csv"
 HOLIDAY_FILE = BASE_DIR / "data" / "nse_holidays.txt"
@@ -75,6 +76,23 @@ def _cached_ltp(security_id: int, max_age: float = 3.0) -> float:
     return ltp
 
 def _find_bot_process() -> psutil.Process | None:
+    # Fast path: the bot writes its PID to a lock file (bot_<state_tag>.lock).
+    candidates = []
+    try:
+        if LOCK_PATH.is_file():
+            pid = int(LOCK_PATH.read_text(encoding="utf-8").strip() or "0")
+            if pid > 0:
+                candidates.append(pid)
+    except (ValueError, OSError):
+        pass
+    # Fallback: scan all processes (works in interactive shells).
+    for pid in candidates:
+        try:
+            proc = psutil.Process(pid)
+            if proc.is_running():
+                return proc
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
     main_path = str(BASE_DIR / "bot" / "main.py").lower().replace("/", "\\")
     for proc in psutil.process_iter(["pid", "cmdline"]):
         try:
@@ -256,6 +274,18 @@ def _status() -> dict:
     today = now.strftime("%Y-%m-%d")
     trades = _load_trades()
     trades_today = [t for t in trades if t.get("session_date") == today]
+    today_net = round(sum(float(t.get("pnl") or 0) for t in trades_today), 2)
+    # History: per-session summary excluding today.
+    history_daily: dict[str, dict] = {}
+    for t in trades:
+        day = t.get("session_date") or ""
+        if not day or day == today:
+            continue
+        d = history_daily.setdefault(day, {"date": day, "trades": 0, "net": 0.0})
+        d["trades"] += 1
+        d["net"] = round(d["net"] + float(t.get("pnl") or 0), 2)
+    history_summary = sorted(history_daily.values(), key=lambda x: x["date"])
+    history_net = round(sum(d["net"] for d in history_summary), 2)
 
     strategy_mode = os.getenv("STRATEGY_MODE", "RENKO_BB").strip().upper() or "RENKO_BB"
     for line in reversed(_tail_log(400)):
@@ -280,6 +310,9 @@ def _status() -> dict:
         "unrealized_pct": unrealized_pct,
         "log": _tail_log(),
         "trades_today": trades_today,
+        "today_net": today_net,
+        "history_summary": history_summary,
+        "history_net": history_net,
         "equity_curve": _equity_curve(trades),
         "token_expiry": token_expiry,
         "is_holiday": _is_holiday(today),
@@ -438,7 +471,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <div id="posBox">-</div>
   </div>
   <div class="card">
-    <h3>Live PnL</h3>
+    <h3>Today's PnL</h3>
     <div class="big" id="pnl">-</div>
     <div class="sub" id="pnlSub"></div>
   </div>
@@ -462,6 +495,11 @@ HTML_PAGE = """<!DOCTYPE html>
 <div class="card section">
   <h3>Today's Trades</h3>
   <div id="tradesBox"><div class="empty">No closed trades today.</div></div>
+</div>
+
+<div class="card section">
+  <h3>History (Past Sessions)</h3>
+  <div id="historyBox"><div class="empty">No past sessions.</div></div>
 </div>
 
 <div class="card section">
@@ -490,6 +528,7 @@ let lastLog = [];
 let logLevel = 'all';
 let lastTradesKey = '';
 let lastEquityKey = '';
+let lastHistoryKey = '';
 let lastLogKey = '';
 
 function renderTrades(trades){
@@ -500,6 +539,20 @@ function renderTrades(trades){
     const pnl = Number(t.pnl || 0);
     html += '<tr><td>' + esc(String(t.exit_time || '').slice(11)) + '</td><td>' + esc(t.strategy) + '</td><td>' + esc(t.direction) + '</td><td>' + esc(t.trading_symbol) + '</td><td class="num">' + (t.quantity ?? 0) + '</td><td class="num">' + fmt(t.entry_option_price || 0) + '</td><td class="num">' + fmt(t.exit_option_price || 0) + '</td><td class="num">' + fmt(t.charges || 0) + '</td><td class="num ' + cls(pnl) + '">' + (pnl >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(pnl)) + '</td><td>' + esc(t.exit_reason) + '</td></tr>';
   }
+  box.innerHTML = html + '</tbody></table></div>';
+}
+
+function renderHistory(rows){
+  const box = document.getElementById('historyBox');
+  if(!rows || !rows.length){ box.innerHTML = '<div class="empty">No past sessions.</div>'; return; }
+  let total = 0;
+  let html = '<div class="table-wrap"><table class="trades"><thead><tr><th>Date</th><th class="num">Trades</th><th class="num">Net PnL</th></tr></thead><tbody>';
+  for(const r of rows){
+    const net = Number(r.net || 0);
+    total += net;
+    html += '<tr><td>' + esc(r.date) + '</td><td class="num">' + (r.trades ?? 0) + '</td><td class="num ' + cls(net) + '">' + (net >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(net)) + '</td></tr>';
+  }
+  html += '<tr><td><b>Total</b></td><td class="num"><b>' + rows.reduce((a,r)=>a+(r.trades||0),0) + '</b></td><td class="num ' + cls(total) + '"><b>' + (total >= 0 ? '+' : '-') + 'Rs. ' + fmt(Math.abs(total)) + '</b></td></tr>';
   box.innerHTML = html + '</tbody></table></div>';
 }
 
@@ -632,6 +685,8 @@ async function refresh(){
     if(tradesKey !== lastTradesKey){ lastTradesKey = tradesKey; renderTrades(d.trades_today); }
     const equityKey = JSON.stringify(d.equity_curve || []);
     if(equityKey !== lastEquityKey){ lastEquityKey = equityKey; renderEquity(d.equity_curve); }
+    const historyKey = JSON.stringify(d.history_summary || []);
+    if(historyKey !== lastHistoryKey){ lastHistoryKey = historyKey; renderHistory(d.history_summary); }
     const logKey = JSON.stringify(d.log || []);
     if(logKey !== lastLogKey){ lastLogKey = logKey; lastLog = d.log || []; renderLog(); }
   } catch (e) {

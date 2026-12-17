@@ -40,6 +40,15 @@ def make_client(live: bool = False) -> DhanClient:
     c._ltp_fail_streak = 0
     c._ltp_last_fail = 0.0
     c._order_baselines = {}
+    c._oc_lock = threading.Lock()
+    c._last_oc_request = 0.0
+    c._oc_min_interval = 0.0
+    c._oc_cache = {}
+    c._expiries_day = None
+    c._expiries = []
+    c._options_df = None
+    c._cache_day = None
+    c.instrument_csv = Path("data/api-scrip-master.csv")
     c.dhan = mock.MagicMock()
     c.dhan.NSE_FNO = "NSE_FNO"
     c.dhan.BUY = "BUY"
@@ -116,6 +125,53 @@ class GetLtpTests(unittest.TestCase):
         c.dhan.ticker_data.side_effect = RuntimeError("down")
         c.dhan.quote_data.side_effect = RuntimeError("down")
         self.assertEqual(c.get_ltp("NSE_FNO", 64062), 0.0)
+
+    def test_option_chain_fallback_nse_fno(self):
+        c = make_client()
+        c.dhan.ticker_data.side_effect = RuntimeError("down")
+        c.dhan.quote_data.side_effect = RuntimeError("down")
+        chain = {
+            "status": "success",
+            "data": {
+                "data": {
+                    "oc": {
+                        "25700.000000": {
+                            "ce": {"security_id": 64062, "last_price": 275.0},
+                        }
+                    },
+                    "last_price": 25500.0,
+                }
+            },
+        }
+        c.dhan.option_chain.return_value = chain
+        self.assertEqual(c.get_ltp("NSE_FNO", 64062), 275.0)
+        self.assertEqual(c._ltp_fail_streak, 0)
+
+    def test_option_chain_fallback_idx_i(self):
+        c = make_client()
+        c.dhan.ticker_data.side_effect = RuntimeError("down")
+        c.dhan.quote_data.side_effect = RuntimeError("down")
+        c.dhan.expiry_list.return_value = {"status": "success", "data": ["2026-12-29"]}
+        chain = {
+            "status": "success",
+            "data": {
+                "data": {
+                    "oc": {},
+                    "last_price": 25510.5,
+                }
+            },
+        }
+        c.dhan.option_chain.return_value = chain
+        self.assertEqual(c.get_ltp("IDX_I", 13), 25510.5)
+
+    def test_option_chain_fallback_fails_returns_zero(self):
+        c = make_client()
+        c.dhan.ticker_data.side_effect = RuntimeError("down")
+        c.dhan.quote_data.side_effect = RuntimeError("down")
+        c.dhan.option_chain.side_effect = RuntimeError("chain down")
+        c.dhan.expiry_list.side_effect = RuntimeError("expiry down")
+        self.assertEqual(c.get_ltp("NSE_FNO", 64062), 0.0)
+        self.assertEqual(c._ltp_fail_streak, 1)
 
 
 class ExecuteOrderTests(unittest.TestCase):
