@@ -854,6 +854,7 @@ def main() -> None:
     ohlc_1m = None
     last_ohlc_fetch = 0.0
     last_stale_log = 0.0
+    last_stale_alert = 0.0
     last_mtm_ok = time.monotonic()
     mtm_skip_alerted = False
     last_ltp_warn = 0.0
@@ -1006,6 +1007,10 @@ def main() -> None:
                     "Market data stale: latest complete bar is %.0fs old. Skipping strategy evaluation.", age
                 )
                 last_stale_log = now_mono
+            # Escalate if an open position exists and data stays stale.
+            if open_pos is not None and now_mono - last_stale_alert > 120:
+                send_alert("Stale market data", f"{today_str}: open position present while data stale ({age:.0f}s). Risk cannot be recalculated; protective orders rely on broker SL.")
+                last_stale_alert = now_mono
             time.sleep(cfg.poll_seconds)
             continue
 
