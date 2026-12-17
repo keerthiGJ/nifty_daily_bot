@@ -278,6 +278,7 @@ def _status() -> dict:
     all_realized = 0.0
     all_trades = 0
     all_unrealized = 0.0
+    has_unrealized = False
     for sp in _state_paths():
         try:
             s = json.loads(sp.read_text(encoding="utf-8"))
@@ -309,6 +310,7 @@ def _status() -> dict:
                 else:
                     bot_unreal = round((bot_ltp - en) * q, 2)
                 all_unrealized += bot_unreal
+                has_unrealized = True
         bots.append({
             "name": sp.stem,
             "state_file": sp.name,
@@ -397,7 +399,7 @@ def _status() -> dict:
         "bots": bots,
         "all_realized_pnl": round(all_realized, 2),
         "all_trades_completed": all_trades,
-        "all_unrealized_pnl": (round(all_unrealized, 2) if all_unrealized else None),
+        "all_unrealized_pnl": (round(all_unrealized, 2) if has_unrealized else None),
         "all_total_pnl": all_total,
         "position": position,
         "ltp": ltp,
@@ -782,11 +784,13 @@ async function refresh(){
     }
 
     document.getElementById('sDate').textContent = d.state.session_date || '-';
-    document.getElementById('sTrades').textContent = d.state.trades_completed ?? 0;
-    const rp2 = Number(d.state.realized_pnl || 0);
+    const totalTrades = (d.all_trades_completed !== undefined && d.all_trades_completed !== null) ? d.all_trades_completed : (d.state.trades_completed ?? 0);
+    document.getElementById('sTrades').textContent = totalTrades;
+    const rp2 = Number((d.all_realized_pnl !== undefined && d.all_realized_pnl !== null) ? d.all_realized_pnl : (d.state.realized_pnl || 0));
     document.getElementById('sRealized').textContent = (rp2>=0?'+Rs. ':'-Rs. ') + fmt(Math.abs(rp2));
     document.getElementById('sSquare').textContent = d.square_off;
-    document.getElementById('sHalted').textContent = d.state.halted_reason || '-';
+    const halted = (d.bots || []).map(b => b.halted_reason).filter(Boolean);
+    document.getElementById('sHalted').textContent = halted.length ? halted.join(', ') : (d.state.halted_reason || '-');
 
     const haltEl = document.getElementById('haltBanner');
     if(d.state.halted_reason){
