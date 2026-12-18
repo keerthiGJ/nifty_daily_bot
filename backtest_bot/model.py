@@ -14,10 +14,20 @@ if str(_ROOT) not in sys.path:
 
 from bot.costs import estimate_option_charges
 
-# Shared option-buying proxy model (same assumptions as earlier research scripts).
+# WARNING — SYNTHETIC PREMIUM MODEL. Premiums here are invented
+# (ATM = 1% of spot, fixed delta 0.5, no theta/IV/expiry/strike).
+# Every PF/PnL from this engine measures these assumptions, NOT the
+# market. It cannot validate profitability or prove an edge; use it
+# only for rough signal-shape screening. Real validation needs real
+# fixed-strike premium data and paper sessions.
+SYNTHETIC_PREMIUM_WARNING = (
+    "SYNTHETIC PREMIUM BACKTEST: premium = 1% of spot, delta fixed 0.5, "
+    "no theta/IV/expiry. Results measure the assumption, not the market. "
+    "Not evidence of profitability."
+)
 LOT_SIZE = 65
 DELTA = 0.5
-PREMIUM_PCT = 0.01        # ATM option premium ~ 1% of spot
+PREMIUM_PCT = 0.01        # ATM option premium ~ 1% of spot (synthetic)
 SLIPPAGE_RS = 65.0        # round-trip slippage per trade
 MAX_LOSS_RS = 3500.0      # per-trade max loss cap
 START_MIN = 9 * 60 + 20   # 09:20

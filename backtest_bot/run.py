@@ -17,6 +17,7 @@ import pandas as pd
 
 from .model import (
     DELTA, LOT_SIZE, MAX_LOSS_RS, PREMIUM_PCT, SLIPPAGE_RS,
+    SYNTHETIC_PREMIUM_WARNING,
     build_features, load_market_data, metrics, simulate,
 )
 from .strategies import build_suite
@@ -99,6 +100,8 @@ def _write_report(path: Path, df: pd.DataFrame, ranked: pd.DataFrame, note: str,
     lines: list[str] = []
     lines.append("# Option-buying backtest bot report")
     lines.append("")
+    lines.append(f"> **{SYNTHETIC_PREMIUM_WARNING}**")
+    lines.append("")
     lines.append(f"- Strategies tested: {len(df)}")
     lines.append(f"- Data: 1-minute NIFTY history (2022-06 to 2026-12)")
     lines.append(f"- In-sample: <= {split} | Out-of-sample: > {split}")
@@ -128,14 +131,20 @@ def _write_report(path: Path, df: pd.DataFrame, ranked: pd.DataFrame, note: str,
         "trades_is", "net_is", "pf_is", "trades_oos", "net_oos", "pf_oos",
         "robust_score",
     ]
+    def _md(frame: pd.DataFrame) -> str:
+        try:
+            return frame.to_markdown(index=False)
+        except ImportError:  # tabulate optional; plain table fallback
+            return "```\n" + frame.to_string(index=False) + "\n```"
+
     lines.append("## Top 20 robust strategies (IS + OOS positive)")
     lines.append("")
-    lines.append(ranked[cols].head(20).to_markdown(index=False))
+    lines.append(_md(ranked[cols].head(20)))
     lines.append("")
     oos_sorted = ranked.sort_values(["net_oos", "pf_oos"], ascending=False).reset_index(drop=True)
     lines.append("## Top 10 by out-of-sample net PnL")
     lines.append("")
-    lines.append(oos_sorted[cols].head(10).to_markdown(index=False))
+    lines.append(_md(oos_sorted[cols].head(10)))
     lines.append("")
     best = ranked.iloc[0]
     lines.append("## Best pick by robust score")
@@ -175,6 +184,7 @@ def main() -> int:
     parser.add_argument("--days", type=int, default=0, help="Last N trading days (overrides --start)")
     args = parser.parse_args()
 
+    print(f"WARNING: {SYNTHETIC_PREMIUM_WARNING}", flush=True)
     t0 = time.time()
     df = load_market_data(DATA_CSV)
     feat = build_features(df)

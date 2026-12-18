@@ -19,6 +19,7 @@ from bot.events import event_for_date
 from bot.log_utils import file_lock, rotate_log
 from bot.notifier import send_alert
 from bot import paper_filters
+from bot.shadow_log import append_renko_shadow
 from bot.state_manager import OpenPosition, StateManager, daily_loss_breached
 from bot.strategies import BollingerBandsEngine, ORBEngine, RenkoEngine
 
@@ -137,6 +138,25 @@ def _journal_totals_for_date(date_str: str) -> dict:
     except Exception as exc:
         log.warning("Journal totals read failed: %s", exc)
     return totals
+
+
+def _combined_daily_realized(own_realized: float, today_str: str) -> float:
+    """Account-level realized PnL today across ALL bot processes.
+
+    Renko/BB and ORB run as separate processes with separate state files,
+    so each process's own realized_pnl understates the account total.
+    The shared trade journal is the cross-process record. Take the more
+    negative of (own state, journal net): own closed trades are already
+    in the journal (no double count), other processes' losses appear
+    only in the journal, and a failed journal write still leaves own
+    state as the floor. Conservative by design.
+    """
+    try:
+        own = float(own_realized or 0.0)
+    except (TypeError, ValueError):
+        own = 0.0
+    journal_net = _journal_totals_for_date(today_str).get("net", 0.0)
+    return min(own, journal_net)
 
 
 def _append_paper_session_summary(today_str: str, strat_name: str, state_mgr, totals: dict) -> None:
@@ -668,6 +688,28 @@ def main() -> None:
                 "charges": charges,
             }
         )
+        # Renko shadow log (paper only, measurement only — never gates).
+        if pos.strategy == "Renko" and not cfg.live_trading:
+            append_renko_shadow(
+                session_date=state_mgr.session_date,
+                signal_time=pos.entry_time,
+                direction=pos.direction,
+                option_type=pos.option_type,
+                strike=pos.strike,
+                trading_symbol=pos.trading_symbol,
+                quantity=pos.quantity,
+                entry_premium=pos.entry_option_price,
+                entry_premium_source="paper_fill",
+                exit_time=datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                exit_premium=exit_px,
+                exit_premium_source="paper_fill",
+                exit_reason=reason,
+                renko_box_size=cfg.renko_box_size,
+                renko_reversal_ratio=cfg.renko_reversal_ratio,
+                charges_enabled=cfg.charges_enabled,
+                brokerage_per_order=cfg.brokerage_per_order,
+                mode="PAPER",
+            )
         if pnl < 0:
             consecutive_losses += 1
         else:
@@ -956,9 +998,12 @@ def main() -> None:
                     send_alert("LTP unavailable", f"MTM max-loss check skipped for 5+ minutes for {open_pos.trading_symbol}.")
 
         # 3b. Account-level daily total loss circuit breaker (realized + unrealized).
-        # Skip when already halted to avoid a tight spin loop (re-saving state + re-alerting).
-        if not getattr(state_mgr.state, "halted_reason", None) and daily_loss_breached(state_mgr.state.realized_pnl, unrealized_pnl, cfg.daily_total_max_loss):
-            total_pnl = state_mgr.state.realized_pnl + unrealized_pnl
+        # Realized is combined across processes via the shared journal, so
+        # Renko + ORB together cannot exceed the daily cap. Skip when already
+        # halted to avoid a tight spin loop (re-saving state + re-alerting).
+        combined_realized = _combined_daily_realized(state_mgr.state.realized_pnl, today_str)
+        if not getattr(state_mgr.state, "halted_reason", None) and daily_loss_breached(combined_realized, unrealized_pnl, cfg.daily_total_max_loss):
+            total_pnl = combined_realized + unrealized_pnl
             log.warning("Daily total loss limit breached (total=Rs.%.2f <= -Rs.%.2f).", total_pnl, cfg.daily_total_max_loss)
             if open_pos is not None:
                 flatten(open_pos, "DAILY_TOTAL_MAX_LOSS", halt_day=True, ltp_hint=opt_ltp)

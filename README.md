@@ -47,10 +47,12 @@ Paper/live trading bot for NIFTY index options. It runs two strategies: Renko an
 
 5. Fill in `.env` with your values:
    - `DHAN_CLIENT_CODE`
-   - `DHAN_ACCESS_TOKEN`
-   - `DHAN_PIN`
-   - `TOTP_SECRET`
+   - `DHAN_ACCESS_TOKEN` (renew manually each morning; valid ~24h)
    - `LIVE_TRADING=False` (keep False for paper mode)
+
+   Do NOT store `DHAN_PIN` / `DHAN_TOTP_SECRET`: TOTP auto-login is
+   disabled by default because storing PIN + TOTP secret defeats 2FA.
+   It only runs with `ALLOW_TOTP_AUTO_LOGIN=I_UNDERSTAND_THE_RISK`.
 
 ## Run
 
@@ -88,7 +90,9 @@ Run both bots in separate terminals:
 - Terminal 1: `python -m bot.main`
 - Terminal 2: `python scripts/run_orb.py`
 
-Each uses its own state file and log file.
+Each uses its own state file and log file. The daily total loss cap
+(`DAILY_TOTAL_MAX_LOSS`, default Rs.5,000) is account-level: it combines
+realized PnL across both processes via the shared `trades_journal.csv`.
 
 ## Logs
 
@@ -100,10 +104,15 @@ Each uses its own state file and log file.
 
 ```
 python -m compileall -q bot backtest_bot tests scripts
-python -m unittest discover -s tests
+python -m pytest -q
 ```
 
 ## Backtest
+
+> **Synthetic premium warning:** the backtest invents premiums
+> (ATM = 1% of spot, delta fixed 0.5, no theta/IV/expiry). Its PF/PnL
+> measure the assumption, not the market, and cannot prove an edge.
+> Paper sessions are the judge (currently 0/20).
 
 ```
 python -m backtest_bot.run --days 30 --family ORB_SCHED
@@ -112,7 +121,7 @@ python -m backtest_bot.run --days 30 --family ORB_SCHED
 ## Troubleshooting
 
 - "Another bot instance is already running": remove the stale lock file (`bot_bot_state.lock` or `bot_bot_state_orb.lock`).
-- Token expired: run `python scripts/preopen_check.py` to auto-renew.
+- Token expired: renew it manually (Dhan web/API page), update `.env`, then run `python scripts/preopen_check.py` to validate.
 - Bot exits before market open: normal; it waits for 09:20 IST.
 
 ## Notes

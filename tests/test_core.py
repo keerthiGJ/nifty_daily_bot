@@ -206,7 +206,8 @@ class TokenManagerTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self): return json.dumps({"accessToken": "TOK123"}).encode()
-        with mock.patch.object(token_manager.urllib.request, "urlopen", return_value=Resp()) as urlopen:
+        with mock.patch.dict(os.environ, {"ALLOW_TOTP_AUTO_LOGIN": "I_UNDERSTAND_THE_RISK"}), \
+             mock.patch.object(token_manager.urllib.request, "urlopen", return_value=Resp()) as urlopen:
             self.assertEqual(token_manager.renew_access_token("cid", "1234", base64.b32encode(b"secret").decode()), "TOK123")
         req = urlopen.call_args[0][0]
         self.assertEqual(req.full_url.split("?")[0], "https://auth.dhan.co/app/generateAccessToken")
@@ -220,7 +221,15 @@ class TokenManagerTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self): return b'{"errorCode": "X"}'
-        with mock.patch.object(token_manager.urllib.request, "urlopen", return_value=Resp()):
+        with mock.patch.dict(os.environ, {"ALLOW_TOTP_AUTO_LOGIN": "I_UNDERSTAND_THE_RISK"}), \
+             mock.patch.object(token_manager.urllib.request, "urlopen", return_value=Resp()):
+            with self.assertRaises(RuntimeError):
+                token_manager.renew_access_token("cid", "1234", base64.b32encode(b"secret").decode())
+
+    def test_renew_disabled_by_default(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ALLOW_TOTP_AUTO_LOGIN", None)
+            self.assertFalse(token_manager.totp_auto_login_enabled())
             with self.assertRaises(RuntimeError):
                 token_manager.renew_access_token("cid", "1234", base64.b32encode(b"secret").decode())
 
@@ -254,7 +263,7 @@ class PreopenCheckTests(unittest.TestCase):
             with mock.patch.object(preopen_check.BotConfig, "from_env") as from_env, \
                  mock.patch.object(preopen_check, "DhanClient") as client_cls, \
                  mock.patch.object(preopen_check, "renew_access_token", return_value="newtok") as renew, \
-                 mock.patch.dict(os.environ, {"DHAN_PIN": "1234", "DHAN_TOTP_SECRET": "ABCD"}):
+                 mock.patch.dict(os.environ, {"DHAN_PIN": "1234", "DHAN_TOTP_SECRET": "ABCD", "ALLOW_TOTP_AUTO_LOGIN": "I_UNDERSTAND_THE_RISK"}):
                 from_env.return_value = mock.MagicMock(dhan_client_code="c", dhan_access_token="t",
                                                        instrument_master_csv=Path("x.csv"), live_trading=False)
                 client_cls.return_value.validate_session.side_effect = [RuntimeError("401"), None]

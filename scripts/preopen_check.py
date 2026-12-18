@@ -1,8 +1,10 @@
 """Pre-open Dhan token check. Runs at 09:00 on trading days.
 
 1. Validate the current token by calling Dhan fund limits.
-2. If invalid and DHAN_PIN + DHAN_TOTP_SECRET are set in .env, generate a
-   fresh token, save it to .env, and validate again.
+2. If invalid, report it so the owner renews manually. TOTP auto-renew is
+   DISABLED by default (storing PIN + TOTP secret defeats 2FA); it only
+   runs with ALLOW_TOTP_AUTO_LOGIN=I_UNDERSTAND_THE_RISK plus
+   DHAN_PIN + DHAN_TOTP_SECRET in .env.
 3. Send an alert with the result (Telegram/email if configured).
 
 Usage (from project root):
@@ -25,7 +27,7 @@ import os  # noqa: E402
 from bot.broker_dhan import DhanClient  # noqa: E402
 from bot.config import BotConfig  # noqa: E402
 from bot.notifier import send_alert  # noqa: E402
-from bot.token_manager import renew_access_token, write_env_value  # noqa: E402
+from bot.token_manager import renew_access_token, totp_auto_login_enabled, write_env_value  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -49,6 +51,9 @@ def check_token(env_path: Path | None = None) -> tuple[bool, str]:
 
     pin = (os.getenv("DHAN_PIN") or "").strip()
     totp_secret = (os.getenv("DHAN_TOTP_SECRET") or "").strip()
+    if not totp_auto_login_enabled():
+        warn = " DHAN_PIN/DHAN_TOTP_SECRET are set but auto-login is disabled; delete them from .env." if (pin or totp_secret) else ""
+        return False, f"Token invalid: {first_err}. Renew manually with scripts/update_env.py.{warn}"
     if not pin or not totp_secret:
         return False, f"Token invalid: {first_err}. DHAN_PIN/DHAN_TOTP_SECRET not set; renew manually with scripts/update_env.py."
 

@@ -31,11 +31,33 @@ def generate_totp(secret: str, timestamp: float | None = None, digits: int = 6, 
     return str(code % (10 ** digits)).zfill(digits)
 
 
+AUTO_LOGIN_ENV = "ALLOW_TOTP_AUTO_LOGIN"
+AUTO_LOGIN_ACK = "I_UNDERSTAND_THE_RISK"
+
+
+def totp_auto_login_enabled() -> bool:
+    """TOTP auto-login is DISABLED by default.
+
+    Storing PIN + TOTP secret defeats the purpose of 2FA and conflicts with
+    SEBI's expectation of a daily user login. It only runs when the owner
+    explicitly sets ALLOW_TOTP_AUTO_LOGIN=I_UNDERSTAND_THE_RISK.
+    """
+    return os.getenv(AUTO_LOGIN_ENV, "").strip() == AUTO_LOGIN_ACK
+
+
 def renew_access_token(client_id: str, pin: str, totp_secret: str, timeout: float = 10.0) -> str:
     """Ask Dhan for a fresh access token using client id, PIN and TOTP.
 
-    Returns the new access token string. Raises RuntimeError on failure.
+    Guarded: raises RuntimeError unless TOTP auto-login was explicitly
+    enabled (see totp_auto_login_enabled). Prefer renewing the token
+    manually each morning instead of storing PIN/TOTP secret.
     """
+    if not totp_auto_login_enabled():
+        raise RuntimeError(
+            "TOTP auto-login is disabled. Renew the Dhan token manually, or "
+            f"set {AUTO_LOGIN_ENV}={AUTO_LOGIN_ACK} if you accept the risk of "
+            "storing PIN + TOTP secret (defeats 2FA)."
+        )
     totp = generate_totp(totp_secret)
     query = urlencode({"dhanClientId": str(client_id).strip(), "pin": str(pin).strip(), "totp": totp})
     req = urllib.request.Request(
