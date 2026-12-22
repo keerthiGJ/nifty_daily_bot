@@ -75,10 +75,17 @@ class TestConfig:
             BotConfig.from_env()
 
     @pytest.mark.parametrize("raw,expected", [("true", True), ("1", True), ("YES", True), ("on", True),
-                                              ("false", False), ("0", False), ("", False), ("maybe", False)])
+                                              ("false", False), ("0", False), ("no", False), ("off", False), ("", False)])
     def test_CFG07_env_bool(self, clean_env, raw, expected):
         clean_env.setenv("LIVE_TRADING", raw)
         assert _env_bool("LIVE_TRADING") is expected
+
+    def test_CFG07b_env_bool_typo_raises(self, clean_env):
+        # Strict since engineering audit 2026-12-19: "maybe"/"ture" must not
+        # silently flip a default-True protection to False.
+        clean_env.setenv("BROKER_SL_ENABLED", "ture")
+        with pytest.raises(ValueError):
+            _env_bool("BROKER_SL_ENABLED", True)
 
     def test_CFG08_env_bool_default_when_unset(self, clean_env):
         assert _env_bool("NOT_SET_ANYWHERE", True) is True
@@ -94,9 +101,17 @@ class TestConfig:
         assert c.instrument_master_csv.is_absolute()
         assert c.event_calendar_file.name == "event_calendar.json"
 
-    def test_CFG11_negative_limits_clamped_to_zero(self, clean_env):
+    def test_CFG11_negative_limits_rejected(self, clean_env):
+        # Negative used to clamp to 0 = gate disabled; now a sign typo fails
+        # at startup. Explicit 0 still disables (documented).
         clean_env.setenv("DAILY_TOTAL_MAX_LOSS", "-50")
+        with pytest.raises(ValueError):
+            BotConfig.from_env()
+        clean_env.setenv("DAILY_TOTAL_MAX_LOSS", "0")
         clean_env.setenv("MAX_BID_ASK_SPREAD", "-1")
+        with pytest.raises(ValueError):
+            BotConfig.from_env()
+        clean_env.setenv("MAX_BID_ASK_SPREAD", "0")
         c = BotConfig.from_env()
         assert c.daily_total_max_loss == 0.0 and c.max_bid_ask_spread == 0.0
 
@@ -171,31 +186,32 @@ class TestStateRules:
         assert sm.state.trades_completed == 0
         assert json.loads(p.read_text())["session_date"] == "2026-12-16"
 
-    def test_STM05_paper_allows_second_trade_but_not_after_max_loss(self, tmp_path, monkeypatch):
+    def test_STM05_paper_mirrors_live_one_trade_per_day(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LIVE_TRADING", "false")
         sm = StateManager(tmp_path / "s.json", "2026-12-16")
         sm.record_closed_trade(-10.0)
-        assert sm.can_open_new_trade() == (True, "OK")
+        ok, why = sm.can_open_new_trade()
+        assert ok is False and "max 1 trade" in why
         sm.set_halt("DAILY_MAX_LOSS")
         ok, why = sm.can_open_new_trade()
         assert ok is False and "DAILY_MAX_LOSS" in why
 
-    def test_STM06_paper_non_loss_halt_does_not_block(self, tmp_path, monkeypatch):
+    def test_STM06_paper_any_halt_blocks_like_live(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LIVE_TRADING", "false")
         sm = StateManager(tmp_path / "s.json", "2026-12-16")
         sm.set_halt("EOD_SQUARE_OFF")
-        assert sm.can_open_new_trade()[0] is True
+        assert sm.can_open_new_trade()[0] is False
 
     def test_STM07_live_one_trade_per_day(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LIVE_TRADING", "true")
-        sm = StateManager(tmp_path / "s.json", "2026-12-16")
+        sm = StateManager(tmp_path / "s.json", "2026-12-16", live_trading=True)
         sm.record_closed_trade(50.0)
         ok, why = sm.can_open_new_trade()
         assert ok is False and "max 1 trade" in why
 
     def test_STM08_live_any_halt_blocks(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LIVE_TRADING", "true")
-        sm = StateManager(tmp_path / "s.json", "2026-12-16")
+        sm = StateManager(tmp_path / "s.json", "2026-12-16", live_trading=True)
         sm.set_halt("anything")
         assert sm.can_open_new_trade()[0] is False
 

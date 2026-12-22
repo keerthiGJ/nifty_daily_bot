@@ -21,6 +21,7 @@ import psutil  # type: ignore[reportMissingModuleSource]
 from bot.broker_dhan import DhanClient
 from bot.config import BotConfig
 from bot import log_utils
+from bot.holidays import is_holiday_or_unknown
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -261,16 +262,8 @@ def _token_expiry(token: str) -> str | None:
 
 
 def _is_holiday(day: str) -> bool:
-    if not HOLIDAY_FILE.is_file():
-        return False
-    try:
-        for line in HOLIDAY_FILE.read_text(encoding="utf-8").splitlines():
-            text = line.strip()
-            if text and not text.startswith("#") and text == day:
-                return True
-    except Exception:
-        return False
-    return False
+    # Fail closed, same as watchdog/main: unknown calendar = blocked.
+    return is_holiday_or_unknown(day, HOLIDAY_FILE)
 
 
 def _next_run(now: datetime, hour: int, minute: int, horizon_days: int = 15) -> str | None:
@@ -463,7 +456,9 @@ def _start_bot(mode: str) -> tuple[bool, str]:
             except Exception:
                 live_allowed = False
             if not live_allowed:
-                return False, "LIVE start refused: .env has LIVE_TRADING=false. Set LIVE_TRADING=true in .env first."
+                return False, ("LIVE start refused: the live-trading gate is not fully armed. "
+                               "It needs LIVE_TRADING=true AND LIVE_TRADING_CONFIRM=I_UNDERSTAND_REAL_MONEY "
+                               "AND today's live_trading_enabled.flag confirmation file (see .env.example).")
         if STOP_FLAG.exists():
             STOP_FLAG.unlink()
         env = os.environ.copy()
@@ -792,10 +787,10 @@ async function refresh(){
     const liveOpt = modeSel.querySelector('option[value="live"]');
     if(liveOpt){
       liveOpt.disabled = !d.live_allowed;
-      liveOpt.textContent = d.live_allowed ? 'LIVE' : 'LIVE (enable LIVE_TRADING in .env)';
+      liveOpt.textContent = d.live_allowed ? 'LIVE' : 'LIVE (arm the 3-factor live gate first)';
     }
     if(!d.live_allowed && modeSel.value === 'live') modeSel.value = 'paper';
-    modeSel.title = d.live_allowed ? '' : 'LIVE is locked while .env has LIVE_TRADING=false.';
+    modeSel.title = d.live_allowed ? '' : 'LIVE is locked until the 3-factor live gate is armed (see .env.example).';
 
     const p = d.position;
     const posBox = document.getElementById('posBox');
@@ -870,7 +865,7 @@ async function control(action){
   }
   msg.textContent = 'Please wait...';
   const token = sessionStorage.getItem('dash_token') || '';
-  const url = '/api/' + action + '?mode=' + encodeURIComponent(mode) + (token ? '&token=' + encodeURIComponent(token) : '');
+  const url = '/api/' + action + '?mode=' + encodeURIComponent(mode);  // token in header only, never URL
   try {
     let r = await fetch(url, {method:'POST', headers: token ? {'X-Dashboard-Token': token} : {}});
     if (r.status === 401) {
@@ -878,7 +873,7 @@ async function control(action){
       if (entered) {
         sessionStorage.setItem('dash_token', entered);
         const t2 = entered;
-        const url2 = '/api/' + action + '?mode=' + encodeURIComponent(mode) + '&token=' + encodeURIComponent(t2);
+        const url2 = '/api/' + action + '?mode=' + encodeURIComponent(mode);
         r = await fetch(url2, {method:'POST', headers: {'X-Dashboard-Token': t2}});
       }
     }
@@ -917,6 +912,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+        )
         self.end_headers()
         self.wfile.write(body)
 
@@ -979,8 +982,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     ok, message = _stop_bot()
                 self._send(200 if ok else 400, json.dumps({"ok": ok, "message": message}).encode("utf-8"), "application/json")
-            except Exception as exc:
-                body = json.dumps({"ok": False, "message": f"Server error: {exc}"}).encode("utf-8")
+            except Exception:
+                body = json.dumps({"ok": False, "message": "Server error. Check bot.log."}).encode("utf-8")
                 self._send(500, body, "application/json")
         else:
             self._send(404, b"Not found", "text/plain")
@@ -998,4 +1001,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        print("Usage: python -m bot.ui  (no arguments; starts the dashboard server)")
+        raise SystemExit(0)
     main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 from dataclasses import asdict, dataclass
@@ -45,10 +46,10 @@ class StateManager:
     def __init__(self, path: Path, session_date: str, live_trading: bool | None = None) -> None:
         self.path = path
         self.session_date = session_date
-        if live_trading is None:
-            self.live_trading = str(os.getenv("LIVE_TRADING", "false")).strip().lower() in ("1", "true", "yes", "on")
-        else:
-            self.live_trading = bool(live_trading)
+        # Never infer live mode from a single env var here (2026-12-22):
+        # live is decided once by bot.config.resolve_live_trading()'s
+        # multi-factor gate and passed in explicitly. Unspecified = paper.
+        self.live_trading = bool(live_trading) if live_trading is not None else False
         self.state = self._load_or_init()
 
     @property
@@ -61,6 +62,34 @@ class StateManager:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and raw.get("session_date") == self.session_date:
+                # Validate before trusting: json.loads accepts NaN/Infinity,
+                # and a nan realized_pnl silently disabled the daily-loss
+                # cap; a malformed open_position crashed get_open_position()
+                # in the main loop (audit 2026-12-19). Invalid -> None, so
+                # the caller falls back to backup / corrupt-halt.
+                realized = float(raw.get("realized_pnl", 0.0))
+                trades = int(raw.get("trades_completed", 0))
+                if not math.isfinite(realized) or trades < 0:
+                    return None
+                open_pos = raw.get("open_position")
+                if open_pos is not None:
+                    if not isinstance(open_pos, dict):
+                        return None
+                    required = {
+                        "strategy", "direction", "option_type", "trading_symbol",
+                        "security_id", "strike", "expiry", "lots", "lot_size",
+                        "quantity", "entry_option_price", "entry_underlying",
+                        "stop_underlying", "target_underlying",
+                    }
+                    allowed = required | {"rr_armed", "entry_time", "order_id", "sl_order_id"}
+                    if not required.issubset(open_pos) or not set(open_pos).issubset(allowed):
+                        return None
+                    for num_key in ("strike", "entry_option_price", "entry_underlying",
+                                    "stop_underlying", "target_underlying"):
+                        if not math.isfinite(float(open_pos[num_key])):
+                            return None
+                    if int(open_pos["quantity"]) <= 0 or int(open_pos["lot_size"]) <= 0:
+                        return None
                 return DailyState(
                     session_date=self.session_date,
                     trades_completed=int(raw.get("trades_completed", 0)),
@@ -83,7 +112,29 @@ class StateManager:
             self.state = backup
             self._save(backup)  # restore main file from the good backup
             return backup
-        fresh = DailyState(session_date=self.session_date)
+        # Fail closed (Bug Hunter, 2026-12-18): if a state file exists but
+        # neither it nor the backup parses for today, starting fresh would
+        # silently forget realized PnL / an open position / a halt. Only a
+        # valid file for a DIFFERENT date is a legitimate fresh start.
+        corrupt = False
+        for candidate in (self.path, self.backup_path):
+            if not candidate.is_file():
+                continue
+            try:
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("session_date") not in (None, self.session_date):
+                    continue  # yesterday's state: fresh start is correct
+            except Exception:
+                pass
+            corrupt = True
+            try:  # preserve evidence before overwriting
+                shutil.copy2(candidate, candidate.with_name(candidate.name + ".corrupt"))
+            except Exception:
+                pass
+        fresh = DailyState(
+            session_date=self.session_date,
+            halted_reason="STATE_CORRUPT_MAX_LOSS" if corrupt else "",
+        )
         self._save(fresh)
         return fresh
 
@@ -95,7 +146,9 @@ class StateManager:
             except Exception:
                 pass
         tmp = self.path.with_suffix(".json.tmp")
-        payload = json.dumps(asdict(st), indent=2)
+        # allow_nan=False: NaN/Infinity must never be persisted as state
+        # (json would write invalid JSON that reloads as corrupt-halt).
+        payload = json.dumps(asdict(st), indent=2, allow_nan=False)
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(payload)
             f.flush()
@@ -112,6 +165,14 @@ class StateManager:
         self._save(self.state)
 
     def record_closed_trade(self, pnl: float, halt_reason: str = "") -> None:
+        if not math.isfinite(float(pnl)):
+            # A nan/inf PnL would poison realized_pnl and disable the
+            # daily-loss cap on every later comparison. Halt instead.
+            self.state.open_position = None
+            self.state.trades_completed += 1
+            self.state.halted_reason = halt_reason or "NON_FINITE_PNL"
+            self._save(self.state)
+            return
         self.state.open_position = None
         self.state.trades_completed += 1
         self.state.realized_pnl = round(self.state.realized_pnl + float(pnl), 2)
@@ -142,17 +203,16 @@ class StateManager:
         return self.state
 
     def can_open_new_trade(self) -> tuple[bool, str]:
-        is_live = self.live_trading
+        # Paper mirrors live exactly (audit P1/P2, 2026-12-19): max 1
+        # completed trade/day/process and ANY halt blocks a fresh entry.
+        # Paper evidence gathered under looser limits would not describe
+        # the live behaviour it is meant to validate.
         if self.state.open_position is not None:
             return False, "Position already open"
-        if is_live:
-            if self.state.halted_reason:
-                return False, f"Halted: {self.state.halted_reason}"
-            if self.state.trades_completed >= 1:
-                return False, "Daily max 1 trade already completed"
-        else:
-            if str(self.state.halted_reason or "").upper().endswith("MAX_LOSS"):
-                return False, f"Halted: {self.state.halted_reason}"
+        if self.state.halted_reason:
+            return False, f"Halted: {self.state.halted_reason}"
+        if self.state.trades_completed >= 1:
+            return False, "Daily max 1 trade already completed"
         return True, "OK"
 
 
@@ -162,9 +222,14 @@ def daily_loss_breached(realized_pnl: float, unrealized_pnl: float, limit: float
         cap = float(limit)
     except (TypeError, ValueError):
         return False
+    if not math.isfinite(cap):  # nan/inf cap must not disable the breaker
+        return True
     if cap <= 0:
         return False
     try:
-        return (float(realized_pnl) + float(unrealized_pnl)) <= -abs(cap)
+        total = float(realized_pnl) + float(unrealized_pnl)
     except (TypeError, ValueError):
         return False
+    if not math.isfinite(total):
+        return True
+    return total <= -abs(cap)

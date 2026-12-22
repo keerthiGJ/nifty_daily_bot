@@ -229,7 +229,18 @@ class Harness:
         self.clock.now = at(day, hh, mm, ss)
 
     def live(self):
-        self.env(LIVE_TRADING="true")
+        # Arm all three live-gate factors (config.resolve_live_trading):
+        # env + exact confirm phrase + today's confirmation file.
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo as _ZI
+        flag = self.tmp / "live_trading_enabled.flag"
+        flag.write_text(
+            f"ENABLE_LIVE_TRADING {_dt.now(_ZI('Asia/Kolkata')).date().isoformat()}\n",
+            encoding="utf-8",
+        )
+        self.env(LIVE_TRADING="true",
+                 LIVE_TRADING_CONFIRM="I_UNDERSTAND_REAL_MONEY",
+                 LIVE_CONFIRMATION_FILE=str(flag))
         self.broker.live = True
 
     def renko(self, queue=(), default=HOLD, hook=None):
@@ -345,7 +356,9 @@ class TestDayLifecycle:
 
     def test_E2E04_position_entry_fields_persisted(self, h):
         h.renko([ENTER_LONG])
-        h.env(SQUARE_OFF_TIME="09:31")
+        # Entry cutoffs must precede the (simulated early) square-off:
+        # config now rejects last-entry after square-off at startup.
+        h.env(SQUARE_OFF_TIME="09:31", LAST_ENTRY_TIME="09:31", PAPER_LAST_ENTRY_TIME="09:31")
         h.run()  # EOD flatten closes it; verify what was stored through the order tags + journal
         assert h.broker.orders[0]["tag"].startswith("ENT_Renko")
         assert h.broker.orders[0]["symbol"].endswith("-CE")
@@ -415,10 +428,11 @@ class TestDayLifecycle:
         h.run()
         assert seen["rr"] is True
 
-    def test_E2E11_second_trade_allowed_in_paper_mode(self, h):
-        h.renko([ENTER_LONG, exit_(), ENTER_LONG, exit_()])
+    def test_E2E11_paper_mirrors_live_second_trade_blocked(self, h):
+        # Paper limits mirror live (audit P1/P2): 1 completed trade/day.
+        h.renko([ENTER_LONG, exit_(), ENTER_LONG, exit_()], default=ENTER_LONG)
         h.run()
-        assert len(h.trades()) == 2 and h.broker.sides() == ["BUY", "SELL", "BUY", "SELL"]
+        assert len(h.trades()) == 1 and h.broker.sides() == ["BUY", "SELL"]
 
     def test_E2E12_live_mode_blocks_second_trade(self, h):
         h.live()
@@ -652,11 +666,11 @@ class TestEntryFilters:
         h.run()
         assert h.broker.orders == [] and "Entry skipped" in h.alert_titles()
 
-    def test_E2E46_missing_quote_does_not_block_entry(self, h):
+    def test_E2E46_missing_quote_blocks_entry_paper_like_live(self, h):
         h.broker.bid_ask = (0.0, 0.0)
-        h.renko([ENTER_LONG])
+        h.renko(default=ENTER_LONG)
         h.run()
-        assert "BUY" in h.broker.sides()
+        assert h.broker.orders == []
 
     def test_E2E47_spread_guard_disabled_with_zero(self, h):
         h.env(MAX_BID_ASK_SPREAD=0)

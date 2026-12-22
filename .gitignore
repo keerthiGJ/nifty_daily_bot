@@ -15,3 +15,35 @@ results/
 data/*.csv
 *.csv
 !PAPER_SESSION_SUMMARY.csv
+
+# Credential temp files / source exports must never be committed
+.env.*
+!.env.example
+*.tmp
+source_export.zip
+
+# Runtime lock/backup/corrupt state + test/coverage artifacts
+*.lock
+*.corrupt
+bot_state*.json.bak
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Live-trading confirmation flag: arming live must never be committed/shared
+live_trading_enabled.flag
+*.flag
+
+# Journals / shadow logs / runtime state (any name variant)
+*trades_journal*
+*paper_sessions*
+*shadow_log*
+bot_state*.json*
+*.journal
+
+# Credential-shaped files (never commit, even by accident)
+*.pem
+*.key
+id_rsa*
+credentials*.json
+*access_token*.json
