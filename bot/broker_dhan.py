@@ -237,6 +237,8 @@ class DhanClient:
             lambda: self.dhan.expiry_list(getattr(self, "nifty_security_id", 13), "IDX_I"), "NIFTY expiry list fetch"
         )
         data = resp.get("data") or []
+        if isinstance(data, dict):
+            data = data.get("data") or []
         dates = sorted(str(d) for d in data if str(d) >= today_s)
         if not dates:
             raise RuntimeError("No NIFTY option expiries available.")

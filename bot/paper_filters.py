@@ -356,6 +356,8 @@ def compute_option_chain_metrics(chain_response: dict, expiry: str = "") -> Opti
     if not isinstance(chain_response, dict):
         raise ValueError("invalid option chain response")
     data = chain_response.get("data")
+    if isinstance(data, dict) and isinstance(data.get("data"), dict):
+        data = data.get("data")
     if not isinstance(data, dict):
         raise ValueError("option chain response missing data")
     try:

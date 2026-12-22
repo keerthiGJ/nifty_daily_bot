@@ -28,6 +28,7 @@ class StrategySetup:
     exit_long: np.ndarray | None = None
     exit_short: np.ndarray | None = None
     vol_filter: np.ndarray | None = None
+    start_min: int = 9 * 60 + 20
     extra: dict = field(default_factory=dict)
 
 

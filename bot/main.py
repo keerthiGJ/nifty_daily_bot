@@ -1442,8 +1442,8 @@ def main() -> None:
         STOP_FLAG_FILE.unlink()
 
     # EOD daily summary on Telegram
+    totals = _journal_totals_for_date(today_str)
     try:
-        totals = _journal_totals_for_date(today_str)
         summary = (
             f"{today_str} | {'LIVE' if cfg.live_trading else 'PAPER'} | {strat_name} | "
             f"trades={state_mgr.state.trades_completed} | gross=Rs.{totals['gross']:.2f} | "
@@ -1451,15 +1451,19 @@ def main() -> None:
             f"halted={state_mgr.state.halted_reason or 'none'}"
         )
         log.info("EOD summary | %s", summary)
-        send_alert("EOD summary", summary)
-        # Persist paper-session summary for the 20-session framework (PAPER mode only).
-        if not cfg.live_trading:
-            try:
-                _append_paper_session_summary(today_str, strat_name, state_mgr, totals)
-            except Exception as exc:
-                log.warning("Paper session summary write failed: %s", exc)
+        try:
+            send_alert("EOD summary", summary)
+        except Exception as exc:
+            log.warning("EOD alert failed: %s", exc)
     except Exception as exc:
         log.warning("EOD summary failed: %s", exc)
+
+    # Persist paper-session summary for the 20-session framework (PAPER mode only).
+    if not cfg.live_trading:
+        try:
+            _append_paper_session_summary(today_str, strat_name, state_mgr, totals)
+        except Exception as exc:
+            log.warning("Paper session summary write failed: %s", exc)
 
 
 if __name__ == "__main__":

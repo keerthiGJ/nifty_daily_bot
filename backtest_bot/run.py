@@ -16,11 +16,12 @@ import numpy as np
 import pandas as pd
 
 from .model import (
-    DELTA, LOT_SIZE, MAX_LOSS_RS, PREMIUM_PCT, SLIPPAGE_RS,
+    DELTA, LOT_SIZE, MAX_LOSS_RS, PREMIUM_PCT, SLIPPAGE_RS, START_MIN,
     SYNTHETIC_PREMIUM_WARNING,
     build_features, load_market_data, metrics, simulate,
 )
 from .strategies import build_suite
+from .daily_strategies import build_daily_suite
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_CSV = ROOT / "data" / "nifty_1m_history.csv"
@@ -194,6 +195,9 @@ def main() -> int:
         flush=True,
     )
     setups = build_suite(feat, args.family or None)
+    fam = (args.family or "").strip().upper()
+    if fam in ("", "DAILY", "ALL"):
+        setups = setups + build_daily_suite(feat)
     if args.max_combos > 0:
         setups = setups[: args.max_combos]
     print(f"Running {len(setups)} strategy combinations...", flush=True)
@@ -207,6 +211,7 @@ def main() -> int:
             rr=setup.rr,
             exit_long=setup.exit_long, exit_short=setup.exit_short,
             cutoff_min=setup.cutoff_min,
+            start_min=getattr(setup, "start_min", START_MIN),
             vol_filter=setup.vol_filter,
         )
         if args.days or args.start or args.end:
